@@ -1,0 +1,104 @@
+// Muka Dexter di OLED SH1106 128x64 (proyek Speaker AI ESP32, Raihan).
+//
+// Turunan OledDisplay: UI bawaan xiaozhi tetap dibangun dan dipakai untuk layar teknis
+// (menyambung, setelan WiFi, kode aktivasi, error, notifikasi). Lapisan muka ditumpuk
+// di atasnya dan menutup layar penuh saat perangkat diam / dengerin / mikir / ngomong.
+//
+// Catatan port LVGL monokrom (esp_lvgl_port, RGB565): warna HITAM = piksel NYALA,
+// PUTIH = piksel mati. Layar dirender & dikirim penuh (1 KB) tiap refresh.
+#pragma once
+
+#include "display/oled_display.h"
+#include "device_state.h"
+
+#include <esp_lcd_panel_io.h>
+#include <esp_lcd_panel_ops.h>
+
+#include <cstdint>
+#include <string>
+
+class DexterDisplay : public OledDisplay {
+public:
+    DexterDisplay(esp_lcd_panel_io_handle_t panel_io, esp_lcd_panel_handle_t panel, int width,
+                  int height, bool mirror_x, bool mirror_y);
+    ~DexterDisplay() override;
+
+    void SetupUI() override;
+    void SetStatus(const char* status) override;
+    bool SetEmotion(const char* emotion) override;
+    void SetChatMessage(const char* role, const char* content) override;
+    void ClearChatMessages() override;
+    using LvglDisplay::ShowNotification;
+    void ShowNotification(const char* notification, int duration_ms = 3000) override;
+    void UpdateStatusBar(bool update_all = false) override;
+
+private:
+    enum class Face { kText, kDiam, kDengerin, kMikir, kNgomong };
+    enum class Mood { kNetral, kMikir, kSenyum };
+
+    // Posisi & ukuran terakhir yang dipasang ke objek, supaya LVGL tidak digambar ulang
+    // kalau nilainya sama.
+    struct Box {
+        int x = -1000;
+        int y = -1000;
+        int w = -1;
+        int h = -1;
+        int r = -1;
+    };
+
+    void BuildFace();
+    void Refresh();                    // pilih muka dari keadaan perangkat (lock dipegang)
+    void ApplyFace(Face face);
+    void ApplyVisibility();
+    void UpdateClock(bool animate);
+    void FinishRoll();
+    void SetContrast(uint8_t value);
+    void ScheduleBlink(uint32_t now);
+    int BlinkHeight(uint32_t now, int full_h);
+    void OnFrame();
+    static void FrameCb(lv_timer_t* timer);
+
+    static Mood MoodFrom(const char* emotion);
+    static void Show(lv_obj_t* obj, bool show);
+    static void SetBox(lv_obj_t* obj, Box& cache, int cx, int cy, int w, int h, int r);
+    static void SetPos(lv_obj_t* obj, Box& cache, int x, int y);
+
+    esp_lcd_panel_io_handle_t io_ = nullptr;
+
+    lv_obj_t* root_ = nullptr;         // lapisan muka, layar penuh
+    lv_obj_t* idle_grp_ = nullptr;     // jam + mata tidur (digeser anti burn-in)
+    lv_obj_t* cell_[4] = {};
+    lv_obj_t* digit_now_[4] = {};
+    lv_obj_t* digit_in_[4] = {};
+    lv_obj_t* colon_[2] = {};
+    lv_obj_t* sleep_eye_[2] = {};
+    lv_obj_t* eye_[2] = {};
+    lv_obj_t* smile_[2] = {};
+    lv_obj_t* dot_[3] = {};
+    lv_obj_t* wifi_off_ = nullptr;
+    lv_timer_t* frame_timer_ = nullptr;
+
+    Face face_ = Face::kText;
+    Mood mood_ = Mood::kNetral;
+    DeviceState last_state_ = kDeviceStateUnknown;
+    bool alert_active_ = false;
+    int64_t notif_until_us_ = 0;
+    uint8_t contrast_ = 0;             // 0 = belum pernah diset
+
+    bool clock_valid_ = false;
+    int clock_min_ = -1;
+    int digits_[4] = {0, 0, 0, 0};
+    uint8_t roll_mask_ = 0;
+    uint32_t roll_start_ = 0;
+    int shift_step_ = 0;
+
+    uint32_t face_start_ = 0;
+    uint32_t next_blink_ = 0;
+    uint32_t blink_start_ = 0;
+    bool blinking_ = false;
+    int dots_shown_ = -1;
+
+    Box eye_box_[2];
+    Box smile_box_[2];
+    Box idle_box_;
+};
