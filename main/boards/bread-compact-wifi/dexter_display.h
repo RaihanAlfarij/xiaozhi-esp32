@@ -14,8 +14,11 @@
 #include <esp_lcd_panel_io.h>
 #include <esp_lcd_panel_ops.h>
 
+#include <atomic>
 #include <cstdint>
 #include <string>
+
+class AudioCodec;
 
 class DexterDisplay : public OledDisplay {
 public:
@@ -32,6 +35,10 @@ public:
     void ShowNotification(const char* notification, int duration_ms = 3000) override;
     void UpdateStatusBar(bool update_all = false) override;
 
+    // Popup volume di tepi kanan (bar tipis + ikon speaker). Dipanggil tombol volume; perubahan volume dari
+    // sumber lain (mis. tool MCP lewat suara) terdeteksi sendiri tiap frame.
+    void ShowVolume(int volume);
+
 private:
     enum class Face { kText, kDiam, kDengerin, kMikir, kNgomong };
     enum class Mood { kNetral, kMikir, kSenyum };
@@ -47,7 +54,10 @@ private:
     };
 
     void BuildFace();
-    void Refresh();                    // pilih muka dari keadaan perangkat (lock dipegang)
+    void BuildVolume();
+    void TampilkanVolume(int volume, uint32_t now);
+    void AnimasiVolume(uint32_t now);
+    void Refresh();                   // pilih muka dari keadaan perangkat (lock dipegang)
     void ApplyFace(Face face);
     void ApplyVisibility();
     void UpdateClock(bool animate);
@@ -101,4 +111,18 @@ private:
     Box eye_box_[2];
     Box smile_box_[2];
     Box idle_box_;
+
+    // Popup volume (anak layar, di atas muka & UI bawaan)
+    lv_obj_t* vol_grp_ = nullptr;
+    lv_obj_t* vol_fill_ = nullptr;
+    lv_obj_t* vol_icon_ = nullptr;
+    Box vol_grp_box_;
+    Box vol_fill_box_;
+    std::atomic<AudioCodec*> codec_{nullptr};  // diisi dari task utama setelah codec siap
+    int vol_seen_ = -1;      // volume terakhir yang terbaca (-1 = belum ada patokan)
+    int vol_target_ = 0;     // volume yang sedang ditampilkan bar
+    int vol_fill_h_ = 0;     // tinggi isi bar sekarang (px, bergerak ke target)
+    int vol_x_ = 0;          // posisi x popup sekarang
+    int vol_muted_ = -1;     // ikon yang terpasang: 1 bisu, 0 speaker
+    uint32_t vol_until_ = 0; // popup tampil sampai tick ini
 };

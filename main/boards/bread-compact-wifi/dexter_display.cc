@@ -8,10 +8,13 @@
 //               dipicu emotion "thinking" dari relay (firmware sendiri tidak punya keadaan mikir)
 //   ngomong   : mata bulat mantul berirama; mata senyum kalau relay mengirim emotion ceria
 //   layar teknis (menyambung WiFi, aktivasi, error, notifikasi): UI bawaan OledDisplay
+//   popup volume (9 Des): bar tipis + ikon speaker di tepi kanan, muncul saat volume berubah dari mana pun
 
 #include "dexter_display.h"
 
 #include "application.h"
+#include "audio_codec.h"
+#include "board.h"
 #include "lvgl_font.h"
 #include "lvgl_theme.h"
 
@@ -29,6 +32,7 @@
 
 extern "C" {
 LV_FONT_DECLARE(font_jam_dexter);
+LV_FONT_DECLARE(font_ikon_dexter);
 }
 
 namespace {
@@ -75,6 +79,17 @@ constexpr int kSmileX[2] = {32, 70};
 constexpr int kSmileY = 27;
 constexpr int kSmileSize = 26;
 constexpr int kSmileWidth = 6;
+
+// Popup volume (posisi sama dengan pratinjau yang disetujui 9 Des)
+constexpr int kVolX = 116;          // grup 13 px: kapsul 6 px di x 119-124
+constexpr int kVolXHidden = 130;    // di luar layar
+constexpr int kVolY = 3;
+constexpr int kVolW = 13;
+constexpr int kVolH = 59;
+constexpr int kVolBarH = 44;        // tinggi isi bar penuh
+constexpr uint32_t kVolTampilMs = 1500;
+constexpr const char* kIkonSpeaker = "\xEE\x80\x80";  // U+E000 di font_ikon_dexter
+constexpr const char* kIkonBisu = "\xEE\x80\x81";     // U+E001
 
 constexpr float kTwoPi = 6.2831853f;
 
@@ -148,6 +163,7 @@ void DexterDisplay::SetupUI() {
         return;
     }
     BuildFace();
+    BuildVolume();  // dibuat setelah lapisan muka supaya tampil di atasnya (juga di atas UI bawaan)
     frame_timer_ = lv_timer_create(FrameCb, kFrameMs, this);
     Refresh();
 }
@@ -217,6 +233,101 @@ void DexterDisplay::BuildFace() {
     Show(wifi_off_, false);
 }
 
+void DexterDisplay::BuildVolume() {
+    vol_grp_ = MakeBox(lv_screen_active(), kVolXHidden, kVolY, kVolW, kVolH, 4, Dark(), LV_OPA_COVER);
+    MakeBox(vol_grp_, 3, 2, 6, kVolBarH + 2, 3, Lit(), LV_OPA_COVER);  // garis luar kapsul
+    MakeBox(vol_grp_, 4, 3, 4, kVolBarH, 2, Dark(), LV_OPA_COVER);     // bagian dalam kapsul
+    vol_fill_ = MakeBox(vol_grp_, 4, 3 + kVolBarH, 4, 0, 0, Lit(), LV_OPA_COVER);
+    Show(vol_fill_, false);
+
+    vol_icon_ = lv_label_create(vol_grp_);
+    lv_obj_remove_style_all(vol_icon_);
+    lv_obj_set_style_text_font(vol_icon_, &font_ikon_dexter, 0);
+    lv_obj_set_style_text_color(vol_icon_, Lit(), 0);
+    lv_obj_set_pos(vol_icon_, 2, 51);
+    lv_label_set_text(vol_icon_, kIkonSpeaker);
+    vol_muted_ = 0;
+
+    vol_x_ = kVolXHidden;
+    vol_grp_box_.x = kVolXHidden;
+    vol_grp_box_.y = kVolY;
+    Show(vol_grp_, false);
+}
+
+// ---------------------------------------------------------------------------
+// Popup volume
+// ---------------------------------------------------------------------------
+
+void DexterDisplay::ShowVolume(int volume) {
+    DisplayLockGuard lock(this);
+    if (vol_grp_ == nullptr) {
+        return;
+    }
+    vol_seen_ = volume;  // supaya pemantau di frame tidak memicu ulang
+    TampilkanVolume(volume, lv_tick_get());
+}
+
+void DexterDisplay::TampilkanVolume(int volume, uint32_t now) {
+    vol_target_ = std::max(0, std::min(100, volume));
+    vol_until_ = now + kVolTampilMs;
+}
+
+void DexterDisplay::AnimasiVolume(uint32_t now) {
+    // Pantau volume dari sumber mana pun (tombol, tool MCP lewat suara, pengaturan awal)
+    AudioCodec* codec = codec_.load();
+    if (codec != nullptr) {
+        int v = codec->output_volume();
+        if (vol_seen_ < 0) {
+            vol_seen_ = v;  // patokan awal: tidak memunculkan popup
+            vol_target_ = std::max(0, std::min(100, v));
+            vol_fill_h_ = kVolBarH * vol_target_ / 100;
+        } else if (v != vol_seen_) {
+            vol_seen_ = v;
+            TampilkanVolume(v, now);
+        }
+    }
+    if (vol_grp_ == nullptr) {
+        return;
+    }
+
+    bool tampil = static_cast<int32_t>(vol_until_ - now) > 0;
+    int tx = tampil ? kVolX : kVolXHidden;
+    if (vol_x_ != tx) {
+        int d = (tx - vol_x_) * 45 / 100;  // geser masuk/keluar ±300 ms (6 frame)
+        if (d == 0) {
+            d = tx > vol_x_ ? 1 : -1;
+        }
+        vol_x_ += d;
+    }
+    bool kelihatan = vol_x_ < kVolXHidden;
+    Show(vol_grp_, kelihatan);
+    if (!kelihatan) {
+        return;
+    }
+    SetPos(vol_grp_, vol_grp_box_, vol_x_, kVolY);
+
+    int target_h = kVolBarH * vol_target_ / 100;
+    if (vol_fill_h_ != target_h) {
+        int d = (target_h - vol_fill_h_) / 2;  // bar naik/turun halus
+        if (d == 0) {
+            d = target_h > vol_fill_h_ ? 1 : -1;
+        }
+        vol_fill_h_ += d;
+    }
+    Show(vol_fill_, vol_fill_h_ > 0);
+    if (vol_fill_h_ > 0) {
+        int top = 3 + kVolBarH - vol_fill_h_;
+        SetBox(vol_fill_, vol_fill_box_, 6, top + vol_fill_h_ / 2, 4, vol_fill_h_,
+               std::min(2, vol_fill_h_ / 2));
+    }
+
+    int muted = vol_target_ == 0 ? 1 : 0;
+    if (muted != vol_muted_) {
+        vol_muted_ = muted;
+        lv_label_set_text(vol_icon_, muted ? kIkonBisu : kIkonSpeaker);
+    }
+}
+
 // ---------------------------------------------------------------------------
 // Dipanggil dari Application (task utama)
 // ---------------------------------------------------------------------------
@@ -271,6 +382,9 @@ void DexterDisplay::ShowNotification(const char* notification, int duration_ms) 
 
 void DexterDisplay::UpdateStatusBar(bool update_all) {
     OledDisplay::UpdateStatusBar(update_all);  // jam, WiFi, baterai di UI bawaan
+    if (codec_.load() == nullptr) {
+        codec_.store(Board::GetInstance().GetAudioCodec());  // codec pasti sudah siap di titik ini
+    }
     DisplayLockGuard lock(this);
     if (root_ == nullptr) {
         return;
@@ -506,6 +620,8 @@ void DexterDisplay::OnFrame() {
         return;
     }
     uint32_t now = lv_tick_get();
+
+    AnimasiVolume(now);
 
     // Angka jam yang sedang bergulir turun
     if (roll_mask_ != 0) {

@@ -12,6 +12,9 @@
 #include "assets/lang_config.h"
 
 #include <esp_log.h>
+#include <esp_timer.h>
+
+#include <algorithm>
 #include <driver/i2c_master.h>
 #include <esp_lcd_panel_ops.h>
 #include <esp_lcd_panel_vendor.h>
@@ -28,6 +31,10 @@ private:
     esp_lcd_panel_io_handle_t panel_io_ = nullptr;
     esp_lcd_panel_handle_t panel_ = nullptr;
     Display* display_ = nullptr;
+    DexterDisplay* dexter_display_ = nullptr;      // [Raihan] untuk popup volume
+    esp_timer_handle_t volume_repeat_timer_ = nullptr;
+    int volume_repeat_dir_ = 0;
+    int volume_repeat_ticks_ = 0;
     Button boot_button_;
     Button touch_button_;
     Button volume_up_button_;
@@ -98,7 +105,49 @@ private:
         ESP_LOGI(TAG, "Turning display on");
         ESP_ERROR_CHECK(esp_lcd_panel_disp_on_off(panel_, true));
 
-        display_ = new DexterDisplay(panel_io_, panel_, DISPLAY_WIDTH, DISPLAY_HEIGHT, DISPLAY_MIRROR_X, DISPLAY_MIRROR_Y);
+        dexter_display_ = new DexterDisplay(panel_io_, panel_, DISPLAY_WIDTH, DISPLAY_HEIGHT, DISPLAY_MIRROR_X, DISPLAY_MIRROR_Y);
+        display_ = dexter_display_;
+    }
+
+    // [Raihan] 9 Des: ubah volume dari tombol + tampilkan popup
+    void UbahVolume(int delta) {
+        auto codec = GetAudioCodec();
+        int volume = std::max(0, std::min(100, codec->output_volume() + delta));
+        if (volume != codec->output_volume()) {
+            codec->SetOutputVolume(volume);
+        }
+        if (dexter_display_ != nullptr) {
+            dexter_display_->ShowVolume(volume);  // tetap muncul walau sudah mentok 0/100
+        } else {
+            GetDisplay()->ShowNotification(Lang::Strings::VOLUME + std::to_string(volume));
+        }
+    }
+
+    void MulaiUbahVolume(int delta) {
+        UbahVolume(delta);
+        volume_repeat_dir_ = delta;
+        volume_repeat_ticks_ = 0;
+        if (volume_repeat_timer_ == nullptr) {
+            esp_timer_create_args_t args = {};
+            args.callback = [](void* arg) { static_cast<CompactWifiBoard*>(arg)->UlangVolume(); };
+            args.arg = this;
+            args.name = "vol_ulang";
+            ESP_ERROR_CHECK(esp_timer_create(&args, &volume_repeat_timer_));
+        }
+        esp_timer_stop(volume_repeat_timer_);  // boleh gagal kalau memang tidak jalan
+        esp_timer_start_periodic(volume_repeat_timer_, 150 * 1000);
+    }
+
+    void UlangVolume() {
+        if (++volume_repeat_ticks_ >= 3) {  // mulai jalan terus +-450 ms setelah ditekan
+            UbahVolume(volume_repeat_dir_);
+        }
+    }
+
+    void BerhentiUbahVolume() {
+        if (volume_repeat_timer_ != nullptr) {
+            esp_timer_stop(volume_repeat_timer_);
+        }
     }
 
     void InitializeButtons() {
@@ -110,42 +159,12 @@ private:
             }
             app.ToggleChatState();
         });
-        touch_button_.OnPressDown([this]() {
-            Application::GetInstance().StartListening();
-        });
-        touch_button_.OnPressUp([this]() {
-            Application::GetInstance().StopListening();
-        });
-
-        volume_up_button_.OnClick([this]() {
-            auto codec = GetAudioCodec();
-            auto volume = codec->output_volume() + 10;
-            if (volume > 100) {
-                volume = 100;
-            }
-            codec->SetOutputVolume(volume);
-            GetDisplay()->ShowNotification(Lang::Strings::VOLUME + std::to_string(volume));
-        });
-
-        volume_up_button_.OnLongPress([this]() {
-            GetAudioCodec()->SetOutputVolume(100);
-            GetDisplay()->ShowNotification(Lang::Strings::MAX_VOLUME);
-        });
-
-        volume_down_button_.OnClick([this]() {
-            auto codec = GetAudioCodec();
-            auto volume = codec->output_volume() - 10;
-            if (volume < 0) {
-                volume = 0;
-            }
-            codec->SetOutputVolume(volume);
-            GetDisplay()->ShowNotification(Lang::Strings::VOLUME + std::to_string(volume));
-        });
-
-        volume_down_button_.OnLongPress([this]() {
-            GetAudioCodec()->SetOutputVolume(0);
-            GetDisplay()->ShowNotification(Lang::Strings::MUTED);
-        });
+        // [Raihan] 9 Des: touch 2 (GPIO 40) volume naik, touch 1 (GPIO 47) volume turun. Tekan = +-10, tahan = jalan
+        // terus tiap 150 ms setelah +-450 ms. Popup volume di muka Dexter. Mic lewat tombol BOOT (klik = mulai/akhiri obrolan).
+        volume_up_button_.OnPressDown([this]() { MulaiUbahVolume(10); });
+        volume_up_button_.OnPressUp([this]() { BerhentiUbahVolume(); });
+        volume_down_button_.OnPressDown([this]() { MulaiUbahVolume(-10); });
+        volume_down_button_.OnPressUp([this]() { BerhentiUbahVolume(); });
     }
 
     // 物联网初始化，逐步迁移到 MCP 协议
@@ -157,8 +176,8 @@ public:
     CompactWifiBoard() :
         boot_button_(BOOT_BUTTON_GPIO),
         touch_button_(TOUCH_BUTTON_GPIO),
-        volume_up_button_(VOLUME_UP_BUTTON_GPIO),
-        volume_down_button_(VOLUME_DOWN_BUTTON_GPIO) {
+        volume_up_button_(VOLUME_UP_BUTTON_GPIO, TOUCH_ACTIVE_HIGH),
+        volume_down_button_(VOLUME_DOWN_BUTTON_GPIO, TOUCH_ACTIVE_HIGH) {
         InitializeDisplayI2c();
         InitializeSsd1306Display();
         InitializeButtons();
