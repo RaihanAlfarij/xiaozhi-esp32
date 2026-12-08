@@ -17,6 +17,7 @@
 #include <atomic>
 #include <cstdint>
 #include <string>
+#include <vector>
 
 class AudioCodec;
 
@@ -40,7 +41,8 @@ public:
     void ShowVolume(int volume);
 
 private:
-    enum class Face { kText, kDiam, kDengerin, kMikir, kNgomong };
+    // kTeknis = layar teknis Dexter (boot, setel WiFi, aktivasi, update, peringatan, notifikasi)
+    enum class Face { kTeknis, kDiam, kDengerin, kMikir, kNgomong };
     enum class Mood { kNetral, kMikir, kSenyum };
 
     // Posisi & ukuran terakhir yang dipasang ke objek, supaya LVGL tidak digambar ulang
@@ -55,6 +57,11 @@ private:
 
     void BuildFace();
     void BuildVolume();
+    void SusunLayarTeknis(DeviceState state, bool notif);
+    void PasangHalaman(const std::vector<std::string>& halaman);
+    std::vector<std::string> Santai(const std::string& asli, int& mata) const;
+    std::vector<std::string> Bungkus(const std::string& teks) const;
+    bool NotifAktif(DeviceState state) const;
     void TampilkanVolume(int volume, uint32_t now);
     void AnimasiVolume(uint32_t now);
     void Refresh();                   // pilih muka dari keadaan perangkat (lock dipegang)
@@ -88,11 +95,23 @@ private:
     lv_obj_t* wifi_off_ = nullptr;
     lv_timer_t* frame_timer_ = nullptr;
 
-    Face face_ = Face::kText;
+    Face face_ = Face::kDiam;  // bukan kTeknis supaya Refresh pertama memanggil ApplyFace
     Mood mood_ = Mood::kNetral;
     DeviceState last_state_ = kDeviceStateUnknown;
     bool alert_active_ = false;
     int64_t notif_until_us_ = 0;
+    int notif_state_ = -1;             // DeviceState saat notifikasi muncul
+    std::string notif_text_;
+    std::string tek_status_;           // status terakhir (SetStatus)
+    std::string tek_pesan_;            // pesan sistem terakhir (SetChatMessage "system")
+    lv_obj_t* tek_label_ = nullptr;
+    const lv_font_t* tek_font_ = nullptr;
+    std::vector<std::string> halaman_;  // teks layar teknis, bergantian
+    size_t halaman_idx_ = 0;
+    uint32_t halaman_mulai_ = 0;
+    int tek_h_ = 3;                    // tinggi mata layar teknis sekarang (3 = merem)
+    int tek_target_h_ = 3;
+    bool wifi_off_flag_ = false;
     uint8_t contrast_ = 0;             // 0 = belum pernah diset
 
     bool clock_valid_ = false;

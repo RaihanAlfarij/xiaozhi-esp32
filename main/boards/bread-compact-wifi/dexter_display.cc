@@ -9,10 +9,13 @@
 //   ngomong   : mata bulat mantul berirama; mata senyum kalau relay mengirim emotion ceria
 //   layar teknis (menyambung WiFi, aktivasi, error, notifikasi): UI bawaan OledDisplay
 //   popup volume (9 Des): bar tipis + ikon speaker di tepi kanan, muncul saat volume berubah dari mana pun
+//   layar teknis (9 Des): menggantikan UI bawaan saat boot, setel WiFi, aktivasi, update, peringatan &
+//     notifikasi — mata Dexter melek pelan-pelan sepanjang boot + satu baris teks santai (bergantian)
 
 #include "dexter_display.h"
 
 #include "application.h"
+#include "assets/lang_config.h"
 #include "audio_codec.h"
 #include "board.h"
 #include "lvgl_font.h"
@@ -90,6 +93,67 @@ constexpr int kVolBarH = 44;        // tinggi isi bar penuh
 constexpr uint32_t kVolTampilMs = 1500;
 constexpr const char* kIkonSpeaker = "\xEE\x80\x80";  // U+E000 di font_ikon_dexter
 constexpr const char* kIkonBisu = "\xEE\x80\x81";     // U+E001
+
+// Layar teknis: mata sama dengan muka (lebar 26, x 45/83) tapi lebih tinggi letaknya, teks satu baris di bawah
+constexpr int kTekEyeCy = 23;       // mata maks 30 px: y 8-38
+constexpr int kTekTextY = 46;       // font teks bawaan 14 px, tinggi baris 16
+constexpr int kTekTextW = 124;
+constexpr uint32_t kHalamanMs = 2200;
+constexpr int64_t kNotifMukaMaksUs = 3000 * 1000;  // notifikasi saat muka aktif paling lama 3 dtk
+constexpr int kMataMelek = 30;
+constexpr int kMataLemes = 6;
+
+// Teks bawaan xiaozhi -> teks santai Dexter + tinggi mata (boot: makin lama makin melek).
+// '|' = ganti halaman. Ubah kata-katanya di sini.
+struct TeksSantai {
+    const char* asli;
+    const char* santai;
+    int mata;
+};
+const TeksSantai kTeksSantai[] = {
+    {Lang::Strings::INITIALIZING, "Bangun dulu...", 3},
+    {Lang::Strings::SCANNING_WIFI, "Nyari WiFi...", 8},
+    {Lang::Strings::CHECKING_NEW_VERSION, "Ngecek update...", 20},
+    {Lang::Strings::LOADING_PROTOCOL, "Nyambung server...", 26},
+    {Lang::Strings::CONNECTING, "Nyambung...", 26},
+    {Lang::Strings::ACTIVATION, "Aktivasi dulu", kMataMelek},
+    {Lang::Strings::LOADING_ASSETS, "Ambil aset...", 20},
+    {Lang::Strings::UPGRADING, "Lagi update...", 20},
+    {Lang::Strings::PLEASE_WAIT, "Bentar ya...", 20},
+    {Lang::Strings::WIFI_CONFIG_MODE, "Setel WiFi dulu", kMataMelek},
+    {Lang::Strings::ENTERING_WIFI_CONFIG_MODE, "Masuk setel WiFi", kMataMelek},
+    {Lang::Strings::ERROR, "Ada masalah", kMataLemes},
+    {Lang::Strings::SERVER_NOT_CONNECTED, "Server nggak nyaut|Coba lagi bentar", kMataLemes},
+    {Lang::Strings::SERVER_TIMEOUT, "Server kelamaan", kMataLemes},
+    {Lang::Strings::SERVER_ERROR, "Gagal kirim|Cek WiFi dulu", kMataLemes},
+    {Lang::Strings::UPGRADE_FAILED, "Update gagal", kMataLemes},
+};
+
+std::vector<std::string> PecahHalaman(const char* teks) {
+    std::vector<std::string> hasil;
+    std::string sekarang;
+    for (const char* c = teks; *c != '\0'; c++) {
+        if (*c == '|') {
+            hasil.push_back(sekarang);
+            sekarang.clear();
+        } else {
+            sekarang += *c;
+        }
+    }
+    hasil.push_back(sekarang);
+    return hasil;
+}
+
+bool DiawaliDengan(const std::string& teks, const char* awal) {
+    size_t n = strlen(awal);
+    return n > 0 && teks.compare(0, n, awal) == 0;
+}
+
+bool StateMuka(DeviceState state) {
+    return state == kDeviceStateIdle || state == kDeviceStateConnecting ||
+           state == kDeviceStateListening || state == kDeviceStateSpeaking ||
+           state == kDeviceStateNotifying;
+}
 
 constexpr float kTwoPi = 6.2831853f;
 
@@ -231,6 +295,23 @@ void DexterDisplay::BuildFace() {
     lv_label_set_text(wifi_off_, MATERIAL_SYMBOLS_WIFI_OFF);
     lv_obj_set_pos(wifi_off_, 0, 0);
     Show(wifi_off_, false);
+
+    // Layar teknis: satu baris teks di bawah mata (font teks bawaan)
+    if (lvgl_theme != nullptr && lvgl_theme->text_font() != nullptr) {
+        tek_font_ = lvgl_theme->text_font()->font();
+    }
+    tek_label_ = lv_label_create(root_);
+    lv_obj_remove_style_all(tek_label_);
+    if (tek_font_ != nullptr) {
+        lv_obj_set_style_text_font(tek_label_, tek_font_, 0);
+    }
+    lv_obj_set_style_text_color(tek_label_, Lit(), 0);
+    lv_obj_set_style_text_align(tek_label_, LV_TEXT_ALIGN_CENTER, 0);
+    lv_obj_set_width(tek_label_, kTekTextW);
+    lv_obj_set_pos(tek_label_, (kW - kTekTextW) / 2, kTekTextY);
+    lv_label_set_long_mode(tek_label_, LV_LABEL_LONG_SCROLL_CIRCULAR);  // kata kepanjangan: bergulir
+    lv_label_set_text(tek_label_, "");
+    Show(tek_label_, false);
 }
 
 void DexterDisplay::BuildVolume() {
@@ -335,6 +416,7 @@ void DexterDisplay::AnimasiVolume(uint32_t now) {
 void DexterDisplay::SetStatus(const char* status) {
     LvglDisplay::SetStatus(status);
     DisplayLockGuard lock(this);
+    tek_status_ = status != nullptr ? status : "";
     Refresh();
 }
 
@@ -353,11 +435,14 @@ void DexterDisplay::SetChatMessage(const char* role, const char* content) {
     }
     DisplayLockGuard lock(this);
     bool has_text = content != nullptr && content[0] != '\0';
+    // Pesan saat masih "starting" = info versi firmware (user agent) -> tidak ditampilkan
+    bool starting = Application::GetInstance().GetDeviceState() == kDeviceStateStarting;
+    tek_pesan_ = (has_text && !starting) ? content : "";
     if (!has_text) {
         alert_active_ = false;
     } else {
         // Pesan sistem saat perangkat sudah jalan normal = peringatan (mis. gagal menyambung).
-        // Pesan saat boot/aktivasi diabaikan, layarnya memang sudah layar teknis.
+        // Saat boot/aktivasi pesannya ikut tampil di layar teknis lewat tek_pesan_.
         auto state = Application::GetInstance().GetDeviceState();
         if (state == kDeviceStateIdle || state == kDeviceStateConnecting ||
             state == kDeviceStateListening || state == kDeviceStateSpeaking) {
@@ -376,7 +461,14 @@ void DexterDisplay::ClearChatMessages() {
 void DexterDisplay::ShowNotification(const char* notification, int duration_ms) {
     LvglDisplay::ShowNotification(notification, duration_ms);
     DisplayLockGuard lock(this);
-    notif_until_us_ = esp_timer_get_time() + static_cast<int64_t>(duration_ms) * 1000;
+    DeviceState state = Application::GetInstance().GetDeviceState();
+    int64_t lama = static_cast<int64_t>(duration_ms) * 1000;
+    if (StateMuka(state)) {
+        lama = std::min(lama, kNotifMukaMaksUs);  // notif "Terhubung ke ..." (30 dtk) jangan menahan muka
+    }
+    notif_text_ = notification != nullptr ? notification : "";
+    notif_state_ = static_cast<int>(state);
+    notif_until_us_ = esp_timer_get_time() + lama;
     Refresh();
 }
 
@@ -392,7 +484,8 @@ void DexterDisplay::UpdateStatusBar(bool update_all) {
     UpdateClock(true);
     bool wifi_off =
         network_icon_ != nullptr && strcmp(network_icon_, MATERIAL_SYMBOLS_WIFI_OFF) == 0;
-    Show(wifi_off_, wifi_off);
+    wifi_off_flag_ = wifi_off;
+    Show(wifi_off_, wifi_off && face_ != Face::kTeknis);
     Refresh();  // juga mengakhiri notifikasi yang sudah lewat waktunya
 }
 
@@ -434,8 +527,8 @@ void DexterDisplay::Refresh() {
         last_state_ = state;
     }
 
-    Face face = Face::kText;
-    bool notif = esp_timer_get_time() < notif_until_us_;
+    Face face = Face::kTeknis;
+    bool notif = NotifAktif(state);
     if (!alert_active_ && !notif) {
         switch (state) {
             case kDeviceStateIdle:
@@ -450,8 +543,11 @@ void DexterDisplay::Refresh() {
                 face = Face::kNgomong;
                 break;
             default:
-                break;  // starting, setelan WiFi, aktivasi, upgrade, error -> UI bawaan
+                break;  // starting, setelan WiFi, aktivasi, upgrade, error -> layar teknis
         }
+    }
+    if (face == Face::kTeknis) {
+        SusunLayarTeknis(state, notif);
     }
 
     if (face != face_) {
@@ -462,6 +558,10 @@ void DexterDisplay::Refresh() {
 }
 
 void DexterDisplay::ApplyFace(Face face) {
+    if (face == Face::kTeknis && face_ != Face::kTeknis &&
+        StateMuka(Application::GetInstance().GetDeviceState())) {
+        tek_h_ = tek_target_h_;  // muncul di tengah obrolan: tidak perlu animasi bangun
+    }
     face_ = face;
     uint32_t now = lv_tick_get();
     face_start_ = now;
@@ -477,10 +577,13 @@ void DexterDisplay::ApplyFace(Face face) {
 }
 
 void DexterDisplay::ApplyVisibility() {
-    Show(root_, face_ != Face::kText);
+    bool tek = face_ == Face::kTeknis;
+    Show(root_, true);  // UI bawaan selalu tertutup (layar teknis menggantikannya)
     Show(idle_grp_, face_ == Face::kDiam);
+    Show(tek_label_, tek);
+    Show(wifi_off_, wifi_off_flag_ && !tek);
     bool smile = face_ == Face::kNgomong && mood_ == Mood::kSenyum;
-    bool eyes = face_ == Face::kDengerin || face_ == Face::kMikir ||
+    bool eyes = tek || face_ == Face::kDengerin || face_ == Face::kMikir ||
                 (face_ == Face::kNgomong && !smile);
     for (int i = 0; i < 2; i++) {
         Show(eye_[i], eyes);
@@ -680,9 +783,205 @@ void DexterDisplay::OnFrame() {
             }
             break;
         }
+        case Face::kTeknis: {
+            // Mata menuju tinggi target 1 px per frame (melek pelan-pelan), kedip kalau sudah cukup melek
+            if (tek_h_ != tek_target_h_) {
+                tek_h_ += tek_target_h_ > tek_h_ ? 1 : -1;
+            }
+            int h = tek_h_ >= 14 ? BlinkHeight(now, tek_h_) : tek_h_;
+            for (int i = 0; i < 2; i++) {
+                SetBox(eye_[i], eye_box_[i], kEyeCx[i], kTekEyeCy, kEyeW, h, std::min(8, h / 2));
+            }
+            if (halaman_.size() > 1 && now - halaman_mulai_ >= kHalamanMs) {
+                halaman_idx_ = (halaman_idx_ + 1) % halaman_.size();
+                lv_label_set_text(tek_label_, halaman_[halaman_idx_].c_str());
+                halaman_mulai_ = now;
+            }
+            break;
+        }
         default:
-            break;  // diam: cuma animasi jam di atas; layar teknis: tidak ada animasi
+            break;  // diam: cuma animasi jam di atas
     }
+}
+
+// ---------------------------------------------------------------------------
+// Layar teknis (lock sudah dipegang pemanggil)
+// ---------------------------------------------------------------------------
+
+bool DexterDisplay::NotifAktif(DeviceState state) const {
+    // Notifikasi hanya berlaku di state tempat dia muncul: "Terhubung ke ..." saat boot tidak
+    // menutupi "Ngecek update" / muka diam sesudahnya.
+    return esp_timer_get_time() < notif_until_us_ && static_cast<int>(state) == notif_state_;
+}
+
+std::vector<std::string> DexterDisplay::Santai(const std::string& asli, int& mata) const {
+    if (asli.empty()) {
+        return {};
+    }
+    for (const auto& t : kTeksSantai) {
+        if (asli == t.asli) {
+            mata = t.mata;
+            return PecahHalaman(t.santai);
+        }
+    }
+    if (DiawaliDengan(asli, Lang::Strings::CONNECT_TO)) {  // "Hubungkan ke <SSID>..."
+        std::string ssid = asli.substr(strlen(Lang::Strings::CONNECT_TO));
+        if (ssid.size() >= 3 && ssid.compare(ssid.size() - 3, 3, "...") == 0) {
+            ssid.resize(ssid.size() - 3);
+        }
+        mata = 12;
+        return {"Nyambung WiFi...", ssid};
+    }
+    if (DiawaliDengan(asli, Lang::Strings::CONNECTED_TO)) {  // "Terhubung ke <SSID>"
+        mata = 16;
+        return {"WiFi nyambung", asli.substr(strlen(Lang::Strings::CONNECTED_TO))};
+    }
+    return Bungkus(asli);  // teks lain: apa adanya, dipotong per lebar layar
+}
+
+std::vector<std::string> DexterDisplay::Bungkus(const std::string& teks) const {
+    std::vector<std::string> baris;
+    if (tek_font_ == nullptr) {
+        if (!teks.empty()) {
+            baris.push_back(teks);
+        }
+        return baris;
+    }
+    std::string kata;
+    std::string sekarang;
+    auto lebar = [this](const std::string& t) {
+        lv_point_t ukuran;
+        lv_text_get_size(&ukuran, t.c_str(), tek_font_, 0, 0, LV_COORD_MAX, LV_TEXT_FLAG_NONE);
+        return static_cast<int>(ukuran.x);
+    };
+    auto tutupKata = [&]() {
+        if (kata.empty()) {
+            return;
+        }
+        std::string coba = sekarang.empty() ? kata : sekarang + " " + kata;
+        if (sekarang.empty() || lebar(coba) <= kTekTextW) {
+            sekarang = coba;
+        } else {
+            baris.push_back(sekarang);
+            sekarang = kata;  // kata yang lebih panjang dari layar tetap satu baris (label bergulir)
+        }
+        kata.clear();
+    };
+    for (char c : teks) {
+        if (c == ' ' || c == '\n' || c == '\t') {
+            tutupKata();
+        } else {
+            kata += c;
+        }
+    }
+    tutupKata();
+    if (!sekarang.empty()) {
+        baris.push_back(sekarang);
+    }
+    return baris;
+}
+
+void DexterDisplay::PasangHalaman(const std::vector<std::string>& halaman) {
+    if (halaman == halaman_) {
+        return;
+    }
+    halaman_ = halaman;
+    halaman_idx_ = 0;
+    halaman_mulai_ = lv_tick_get();
+    if (tek_label_ != nullptr) {
+        lv_label_set_text(tek_label_, halaman_.empty() ? "" : halaman_[0].c_str());
+    }
+}
+
+void DexterDisplay::SusunLayarTeknis(DeviceState state, bool notif) {
+    std::vector<std::string> h;
+    int mata = tek_target_h_;  // status yang tidak dikenal: mata tidak berubah
+    auto tambah = [&h](const std::vector<std::string>& lain) { h.insert(h.end(), lain.begin(), lain.end()); };
+
+    if (notif) {
+        h = Santai(notif_text_, mata);
+        if (StateMuka(state)) {
+            mata = kMataMelek;  // notifikasi di tengah obrolan: mata melek biasa
+        }
+    } else if (alert_active_) {
+        // Peringatan saat jalan normal (mis. server tidak menjawab): mata lemes
+        int abaikan = 0;
+        h = Santai(tek_status_, abaikan);
+        tambah(Santai(tek_pesan_, abaikan));
+        mata = kMataLemes;
+    } else {
+        switch (state) {
+            case kDeviceStateStarting:
+                h = Santai(tek_status_, mata);
+                if (h.empty()) {
+                    h = {"Bangun dulu..."};
+                    mata = 3;
+                }
+                break;
+            case kDeviceStateWifiConfiguring: {
+                // Pesan bawaan: "Hubungkan ponsel ke hotspot <SSID>，akses melalui browser <URL>"
+                h = {"Setel WiFi dulu"};
+                mata = kMataMelek;
+                const std::string& m = tek_pesan_;
+                size_t a = m.find(Lang::Strings::CONNECT_TO_HOTSPOT);
+                size_t b = m.find(Lang::Strings::ACCESS_VIA_BROWSER);
+                if (a != std::string::npos && b != std::string::npos && b > a) {
+                    size_t awal = a + strlen(Lang::Strings::CONNECT_TO_HOTSPOT);
+                    std::string ssid = m.substr(awal, b - awal);
+                    std::string url = m.substr(b + strlen(Lang::Strings::ACCESS_VIA_BROWSER));
+                    if (DiawaliDengan(url, "http://")) {
+                        url = url.substr(7);
+                    }
+                    if (!url.empty() && url.back() == '/') {
+                        url.pop_back();
+                    }
+                    tambah({"Sambung HP ke", ssid, "Buka " + url});
+                } else if (!m.empty()) {
+                    tambah(Bungkus(m));
+                }
+                break;
+            }
+            case kDeviceStateActivating:
+            case kDeviceStateUpgrading:
+            default: {
+                h = Santai(tek_status_, mata);
+                bool aktivasi = tek_status_ == Lang::Strings::ACTIVATION;
+                bool error = tek_status_ == Lang::Strings::ERROR;
+                if (aktivasi) {
+                    // Kode aktivasi (deret angka >= 4 digit) diberi halaman sendiri
+                    std::string kode;
+                    for (size_t i = 0; i < tek_pesan_.size() && kode.size() < 4; i++) {
+                        kode.clear();
+                        while (i < tek_pesan_.size() && tek_pesan_[i] >= '0' && tek_pesan_[i] <= '9') {
+                            kode += tek_pesan_[i++];
+                        }
+                    }
+                    if (kode.size() >= 4) {
+                        h.push_back("Kode " + kode);
+                    }
+                }
+                // Pesan ikut tampil untuk aktivasi, error, update, dan status yang tidak dikenal.
+                // (Saat "ngecek update" / "nyambung server" pesan lama tidak ditampilkan.)
+                bool dikenal = false;
+                for (const auto& t : kTeksSantai) {
+                    dikenal = dikenal || tek_status_ == t.asli;
+                }
+                if (aktivasi || error || state == kDeviceStateUpgrading || !dikenal) {
+                    int abaikan = 0;
+                    tambah(Santai(tek_pesan_, abaikan));
+                }
+                if (state == kDeviceStateFatalError || error) {
+                    mata = kMataLemes;
+                }
+                break;
+            }
+        }
+    }
+    if (h.empty()) {
+        h = {""};
+    }
+    tek_target_h_ = mata;
+    PasangHalaman(h);
 }
 
 // ---------------------------------------------------------------------------
