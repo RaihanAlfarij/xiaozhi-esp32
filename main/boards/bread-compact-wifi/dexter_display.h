@@ -105,7 +105,6 @@ private:
     std::string tek_status_;           // status terakhir (SetStatus)
     std::string tek_pesan_;            // pesan sistem terakhir (SetChatMessage "system")
     lv_obj_t* tek_label_ = nullptr;
-    const lv_font_t* tek_font_ = nullptr;
     std::vector<std::string> halaman_;  // teks layar teknis, bergantian
     size_t halaman_idx_ = 0;
     uint32_t halaman_mulai_ = 0;

@@ -296,15 +296,12 @@ void DexterDisplay::BuildFace() {
     lv_obj_set_pos(wifi_off_, 0, 0);
     Show(wifi_off_, false);
 
-    // Layar teknis: satu baris teks di bawah mata (font teks bawaan)
-    if (lvgl_theme != nullptr && lvgl_theme->text_font() != nullptr) {
-        tek_font_ = lvgl_theme->text_font()->font();
-    }
+    // Layar teknis: satu baris teks di bawah mata. Font TIDAK diset di label ini: diwarisi dari layar,
+    // yang di-rebind OledDisplay::SetTheme. Font tema (LvglBuiltInFont = salinan lv_font_t di heap) diganti
+    // saat aset memasang font teks; pointer lama yang disimpan di style lokal jadi menggantung -> crash saat
+    // label digambar (boot loop build kelima 9 Des, "Refreshing display theme" lalu Guru Meditation).
     tek_label_ = lv_label_create(root_);
     lv_obj_remove_style_all(tek_label_);
-    if (tek_font_ != nullptr) {
-        lv_obj_set_style_text_font(tek_label_, tek_font_, 0);
-    }
     lv_obj_set_style_text_color(tek_label_, Lit(), 0);
     lv_obj_set_style_text_align(tek_label_, LV_TEXT_ALIGN_CENTER, 0);
     lv_obj_set_width(tek_label_, kTekTextW);
@@ -846,7 +843,10 @@ std::vector<std::string> DexterDisplay::Santai(const std::string& asli, int& mat
 
 std::vector<std::string> DexterDisplay::Bungkus(const std::string& teks) const {
     std::vector<std::string> baris;
-    if (tek_font_ == nullptr) {
+    // Font diambil saat ini juga (warisan dari layar), jangan disimpan: bisa diganti tema/aset
+    const lv_font_t* font =
+        tek_label_ != nullptr ? lv_obj_get_style_text_font(tek_label_, LV_PART_MAIN) : nullptr;
+    if (font == nullptr) {
         if (!teks.empty()) {
             baris.push_back(teks);
         }
@@ -854,9 +854,9 @@ std::vector<std::string> DexterDisplay::Bungkus(const std::string& teks) const {
     }
     std::string kata;
     std::string sekarang;
-    auto lebar = [this](const std::string& t) {
+    auto lebar = [font](const std::string& t) {
         lv_point_t ukuran;
-        lv_text_get_size(&ukuran, t.c_str(), tek_font_, 0, 0, LV_COORD_MAX, LV_TEXT_FLAG_NONE);
+        lv_text_get_size(&ukuran, t.c_str(), font, 0, 0, LV_COORD_MAX, LV_TEXT_FLAG_NONE);
         return static_cast<int>(ukuran.x);
     };
     auto tutupKata = [&]() {
