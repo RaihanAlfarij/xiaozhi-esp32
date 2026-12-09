@@ -112,6 +112,9 @@ private:
     int tek_h_ = 3;                    // tinggi mata layar teknis sekarang (3 = merem)
     int tek_target_h_ = 3;
     bool wifi_off_flag_ = false;
+    // Setter cuma mencatat; Refresh dikerjakan di task LVGL (OnFrame). Pemanggil setter bisa task sistem
+    // bertumpukan kecil (event WiFi: sys_evt 4 KB) — boot loop build kelima 9 Des.
+    bool perlu_refresh_ = false;
     uint8_t contrast_ = 0;             // 0 = belum pernah diset
 
     bool clock_valid_ = false;

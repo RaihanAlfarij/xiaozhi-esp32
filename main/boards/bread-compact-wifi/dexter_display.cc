@@ -417,14 +417,14 @@ void DexterDisplay::SetStatus(const char* status) {
     LvglDisplay::SetStatus(status);
     DisplayLockGuard lock(this);
     tek_status_ = status != nullptr ? status : "";
-    Refresh();
+    perlu_refresh_ = true;
 }
 
 bool DexterDisplay::SetEmotion(const char* emotion) {
     bool ok = OledDisplay::SetEmotion(emotion);  // ikon UI bawaan tetap diperbarui
     DisplayLockGuard lock(this);
     mood_ = MoodFrom(emotion);
-    Refresh();
+    perlu_refresh_ = true;
     return ok;
 }
 
@@ -449,17 +449,18 @@ void DexterDisplay::SetChatMessage(const char* role, const char* content) {
             alert_active_ = true;
         }
     }
-    Refresh();
+    perlu_refresh_ = true;
 }
 
 void DexterDisplay::ClearChatMessages() {
     DisplayLockGuard lock(this);
     alert_active_ = false;
-    Refresh();
+    perlu_refresh_ = true;
 }
 
 void DexterDisplay::ShowNotification(const char* notification, int duration_ms) {
-    LvglDisplay::ShowNotification(notification, duration_ms);
+    // UI bawaan tidak pernah tampil lagi, jadi notifikasinya tidak diteruskan ke sana. Pemanggilnya sering
+    // task sistem bertumpukan kecil (event WiFi di sys_evt), jadi di sini cuma mencatat.
     DisplayLockGuard lock(this);
     DeviceState state = Application::GetInstance().GetDeviceState();
     int64_t lama = static_cast<int64_t>(duration_ms) * 1000;
@@ -469,7 +470,7 @@ void DexterDisplay::ShowNotification(const char* notification, int duration_ms) 
     notif_text_ = notification != nullptr ? notification : "";
     notif_state_ = static_cast<int>(state);
     notif_until_us_ = esp_timer_get_time() + lama;
-    Refresh();
+    perlu_refresh_ = true;
 }
 
 void DexterDisplay::UpdateStatusBar(bool update_all) {
@@ -486,7 +487,7 @@ void DexterDisplay::UpdateStatusBar(bool update_all) {
         network_icon_ != nullptr && strcmp(network_icon_, MATERIAL_SYMBOLS_WIFI_OFF) == 0;
     wifi_off_flag_ = wifi_off;
     Show(wifi_off_, wifi_off && face_ != Face::kTeknis);
-    Refresh();  // juga mengakhiri notifikasi yang sudah lewat waktunya
+    perlu_refresh_ = true;  // juga mengakhiri notifikasi yang sudah lewat waktunya
 }
 
 // ---------------------------------------------------------------------------
@@ -572,8 +573,7 @@ void DexterDisplay::ApplyFace(Face face) {
         UpdateClock(false);
     }
     SetContrast(face == Face::kDiam ? kContrastDim : kContrastNormal);
-    ApplyVisibility();
-    OnFrame();  // gambar posisi awal sekarang, jangan tunggu frame berikutnya
+    ApplyVisibility();  // posisi digambar oleh OnFrame yang memanggil Refresh (atau frame berikutnya)
 }
 
 void DexterDisplay::ApplyVisibility() {
@@ -721,6 +721,11 @@ int DexterDisplay::BlinkHeight(uint32_t now, int full_h) {
 void DexterDisplay::OnFrame() {
     if (root_ == nullptr) {
         return;
+    }
+    // Semua perubahan tampilan dikerjakan di sini (task LVGL, tumpukan 6 KB), bukan di task pemanggil setter
+    if (perlu_refresh_ || Application::GetInstance().GetDeviceState() != last_state_) {
+        perlu_refresh_ = false;
+        Refresh();
     }
     uint32_t now = lv_tick_get();
 
