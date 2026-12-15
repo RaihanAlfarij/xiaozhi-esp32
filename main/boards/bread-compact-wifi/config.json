@@ -6,14 +6,22 @@
             "name": "bread-compact-wifi",
             "sdkconfig_append": [
                 "CONFIG_OLED_SSD1306_128X32=y",
-                "CONFIG_SEND_WAKE_WORD_DATA=n"
+                "CONFIG_SEND_WAKE_WORD_DATA=n",
+                "CONFIG_CUSTOM_WAKE_WORD=\"hi dexter\"",
+                "CONFIG_CUSTOM_WAKE_WORD_DISPLAY=\"Hi Dexter\"",
+                "CONFIG_CUSTOM_WAKE_WORD_THRESHOLD=15",
+                "CONFIG_SR_MN_EN_MULTINET7_QUANT=y"
             ]
         },
         {
             "name": "bread-compact-wifi-128x64",
             "sdkconfig_append": [
                 "CONFIG_OLED_SSD1306_128X64=y",
-                "CONFIG_SEND_WAKE_WORD_DATA=n"
+                "CONFIG_SEND_WAKE_WORD_DATA=n",
+                "CONFIG_CUSTOM_WAKE_WORD=\"hi dexter\"",
+                "CONFIG_CUSTOM_WAKE_WORD_DISPLAY=\"Hi Dexter\"",
+                "CONFIG_CUSTOM_WAKE_WORD_THRESHOLD=15",
+                "CONFIG_SR_MN_EN_MULTINET7_QUANT=y"
             ]
         }
     ]

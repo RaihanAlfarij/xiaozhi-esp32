@@ -295,7 +295,7 @@ def _print_wake_word_list(wake_words: list[dict[str, object]]) -> None:
             f"{str(item['model']):<{model_width}}  "
             f"{str(item['phrase']):<{phrase_width}}  {targets}"
         )
-    print("\nSpecial values: nihaoxiaozhi, hiesp, disabled")
+    print("\nSpecial values: nihaoxiaozhi, hiesp, custom, disabled")
 
 
 def _board_supports_wake_word(
@@ -352,6 +352,18 @@ def _wake_word_sdkconfig_options(
     if normalized == "disabled":
         options.append("CONFIG_WAKE_WORD_DISABLED=y")
         return normalized, options, ["CONFIG_WAKE_WORD_DISABLED"]
+
+    # [Raihan] "custom" = MultiNet custom wake word (AFE targets only). The
+    # phrase, display text, threshold and MultiNet model come from the board's
+    # config.json sdkconfig_append, e.g. CONFIG_CUSTOM_WAKE_WORD="hi dexter".
+    if normalized == "custom":
+        if target not in _AFE_WAKE_WORD_TARGETS:
+            raise ValueError(
+                f"Custom wake word needs an AFE target "
+                f"({', '.join(sorted(_AFE_WAKE_WORD_TARGETS))}), not {target}"
+            )
+        options.append("CONFIG_USE_CUSTOM_WAKE_WORD=y")
+        return normalized, options, ["CONFIG_USE_CUSTOM_WAKE_WORD"]
 
     if target not in _ESP_WAKE_WORD_TARGETS | _AFE_WAKE_WORD_TARGETS:
         raise ValueError(f"Wake-word selection is not supported for target {target}")
@@ -1791,7 +1803,8 @@ def main(argv: Optional[list[str]] = None) -> None:
         metavar="MODEL",
         help=(
             "Wake-word model (for example wn9_jarvis_tts), "
-            "'nihaoxiaozhi', 'hiesp', or 'disabled'. Defaults to nihaoxiaozhi "
+            "'nihaoxiaozhi', 'hiesp', 'custom' (MultiNet phrase from the "
+            "board's config.json), or 'disabled'. Defaults to nihaoxiaozhi "
             "for zh-CN/zh-TW and hiesp otherwise; disabled on unsupported boards"
         ),
     )
