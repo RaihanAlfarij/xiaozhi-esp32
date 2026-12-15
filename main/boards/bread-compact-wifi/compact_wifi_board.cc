@@ -159,6 +159,13 @@ private:
             }
             app.ToggleChatState();
         });
+        // [Raihan] 15 Des malam: tahan BOOT +-1,5 dtk saat musik = ganti tampilan musik (playlist <-> senyum).
+        // Klik biasa tetap mulai/akhiri obrolan (klik tidak terpicu setelah tahan lama).
+        boot_button_.OnLongPress([this]() {
+            if (dexter_display_ != nullptr) {
+                dexter_display_->GantiModeMusik();
+            }
+        });
         // [Raihan] 9 Des: touch 2 (GPIO 40) volume naik, touch 1 (GPIO 47) volume turun. Tekan = +-10, tahan = jalan
         // terus tiap 150 ms setelah +-450 ms. Popup volume di muka Dexter. Mic lewat tombol BOOT (klik = mulai/akhiri obrolan).
         volume_up_button_.OnPressDown([this]() { MulaiUbahVolume(10); });

@@ -10,6 +10,7 @@
 
 #include "display/oled_display.h"
 #include "device_state.h"
+#include "dexter_musik.h"
 
 #include <esp_lcd_panel_io.h>
 #include <esp_lcd_panel_ops.h>
@@ -40,9 +41,14 @@ public:
     // sumber lain (mis. tool MCP lewat suara) terdeteksi sendiri tiap frame.
     void ShowVolume(int volume);
 
+    // [Raihan] 15 Des malam: tahan BOOT saat musik = ganti tampilan musik (playlist <-> senyum). Diingat sampai
+    // speaker dimatikan. Di luar musik tidak melakukan apa-apa (hasil false).
+    bool GantiModeMusik();
+
 private:
     // kTeknis = layar teknis Dexter (boot, setel WiFi, aktivasi, update, peringatan, notifikasi)
-    enum class Face { kTeknis, kDiam, kDengerin, kMikir, kNgomong };
+    // kMusik = layar musik (15 Des malam): judul, penyanyi, garis waktu, ikon, posisi/durasi (dexter_musik.h)
+    enum class Face { kTeknis, kDiam, kDengerin, kMikir, kNgomong, kMusik };
     enum class Mood { kNetral, kMikir, kSenyum };
 
     // Posisi & ukuran terakhir yang dipasang ke objek, supaya LVGL tidak digambar ulang
@@ -75,6 +81,7 @@ private:
     void OnFrame();
     static void FrameCb(lv_timer_t* timer);
 
+    bool Senyum() const;              // mata senyum saat ngomong (emosi ceria, atau mode senyum saat musik)
     static Mood MoodFrom(const char* emotion);
     static void Show(lv_obj_t* obj, bool show);
     static void SetBox(lv_obj_t* obj, Box& cache, int cx, int cy, int w, int h, int r);
@@ -146,4 +153,12 @@ private:
     int vol_x_ = 0;          // posisi x popup sekarang
     int vol_muted_ = -1;     // ikon yang terpasang: 1 bisu, 0 speaker
     uint32_t vol_until_ = 0; // popup tampil sampai tick ini
+
+    // Layar musik (15 Des malam). Info datang dari task utama (SetChatMessage "#MUSIK..."), dipasang di task LVGL.
+    LayarMusik musik_;
+    InfoMusik musik_info_;
+    uint32_t musik_tick_ = 0;    // lv_tick saat info diterima (posisi dihitung maju dari sini)
+    bool musik_baru_ = false;    // info baru belum dipasang ke layar
+    bool musik_ada_ = false;     // musik sedang jalan (ada info, perangkat "bicara")
+    bool musik_senyum_ = false;  // mode senyum (tahan BOOT); false = mode playlist (bawaan)
 };
