@@ -166,7 +166,7 @@ private:
                 dexter_display_->GantiModeMusik();
             }
         });
-        // [Raihan] 9 Des: touch 2 (GPIO 40) volume naik, touch 1 (GPIO 47) volume turun. Tekan = +-10, tahan = jalan
+        // [Raihan] 9 Des (tombol 21 Des): V+ (GPIO 40) volume naik, V- (GPIO 47) volume turun. Tekan = +-10, tahan = jalan
         // terus tiap 150 ms setelah +-450 ms. Popup volume di muka Dexter. Mic lewat tombol BOOT (klik = mulai/akhiri obrolan).
         volume_up_button_.OnPressDown([this]() { MulaiUbahVolume(10); });
         volume_up_button_.OnPressUp([this]() { BerhentiUbahVolume(); });
@@ -183,8 +183,8 @@ public:
     CompactWifiBoard() :
         boot_button_(BOOT_BUTTON_GPIO),
         touch_button_(TOUCH_BUTTON_GPIO),
-        volume_up_button_(VOLUME_UP_BUTTON_GPIO, TOUCH_ACTIVE_HIGH),
-        volume_down_button_(VOLUME_DOWN_BUTTON_GPIO, TOUCH_ACTIVE_HIGH) {
+        volume_up_button_(VOLUME_UP_BUTTON_GPIO, VOLUME_BUTTON_ACTIVE_HIGH),
+        volume_down_button_(VOLUME_DOWN_BUTTON_GPIO, VOLUME_BUTTON_ACTIVE_HIGH) {
         InitializeDisplayI2c();
         InitializeSsd1306Display();
         InitializeButtons();

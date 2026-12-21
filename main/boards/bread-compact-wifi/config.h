@@ -30,10 +30,12 @@
 
 #define BUILTIN_LED_GPIO        GPIO_NUM_48
 #define BOOT_BUTTON_GPIO        GPIO_NUM_0
-#define TOUCH_BUTTON_GPIO       GPIO_NUM_NC   // [Raihan] 9 Des: touch 1 (GPIO 47) dipakai volume turun; mic lewat tombol BOOT
-#define VOLUME_UP_BUTTON_GPIO   GPIO_NUM_40
-#define VOLUME_DOWN_BUTTON_GPIO GPIO_NUM_47   // [Raihan] 9 Des: dulu GPIO 39 (tidak tersambung)
-#define TOUCH_ACTIVE_HIGH       true          // [Raihan] 9 Des: TTP223 keluarannya HIGH saat disentuh
+#define TOUCH_BUTTON_GPIO       GPIO_NUM_NC   // [Raihan] 9 Des: tidak dipakai; mic lewat tombol BOOT
+#define VOLUME_UP_BUTTON_GPIO   GPIO_NUM_40   // [Raihan] 21 Des: tombol V+ (push button) ke GND
+#define VOLUME_DOWN_BUTTON_GPIO GPIO_NUM_47   // [Raihan] 21 Des: tombol V- (push button) ke GND; dulu GPIO 39
+// [Raihan] 21 Des: push button aktif LOW (ditekan = nyambung ke GND), pull-up internal dinyalakan otomatis oleh
+// driver button. Dulu true untuk touch TTP223 (keluarannya HIGH saat disentuh).
+#define VOLUME_BUTTON_ACTIVE_HIGH false
 
 #define DISPLAY_SDA_PIN GPIO_NUM_41
 #define DISPLAY_SCL_PIN GPIO_NUM_42
