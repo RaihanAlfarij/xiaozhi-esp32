@@ -14,6 +14,8 @@
 //   layar musik (15 Des malam): saat musik Spotify jalan (relay mengirim info lagu lewat subtitle "#MUSIK"):
 //     judul, penyanyi, garis waktu 1 px + bulatan, ikon sebelumnya / jeda / berikutnya, posisi & durasi.
 //     Tahan BOOT = ganti ke mode senyum (muka senyum mantul) dan balik lagi. Lihat dexter_musik.h.
+//   mode lirik (22 Des): baris lirik dari relay ("#LIRIK"): baris sekarang + baris berikut, naik tiap ganti baris.
+//     Tahan BOOT muter playlist -> senyum -> lirik. Lagu tanpa lirik = tampil layar playlist.
 
 #include "dexter_display.h"
 
@@ -315,6 +317,7 @@ void DexterDisplay::BuildFace() {
 
     // Layar musik: dibuat paling akhir supaya menutup anak root_ lainnya. Teksnya juga mewarisi font layar.
     musik_.Bangun(root_, Lit(), Dark());
+    lirik_.Bangun(root_, Lit(), Dark());  // [Raihan] 22 Des: mode lirik
 }
 
 void DexterDisplay::BuildVolume() {
@@ -447,9 +450,28 @@ void DexterDisplay::SetChatMessage(const char* role, const char* content) {
                 musik_ada_ = true;
             } else {
                 musik_ada_ = false;
+                lirik_ada_ = false;
             }
             perlu_refresh_ = true;
             return;  // tidak diteruskan ke UI bawaan
+        }
+        // [Raihan] 22 Des: baris lirik dari relay ("#LIRIK...") untuk mode lirik. Bukan subtitle, dan TIDAK menutup
+        // layar musik (subtitle lain di bawah dianggap Dexter ngomong lagi).
+        InfoLirik lirik;
+        PesanLirik jenis_lirik = UraiPesanLirik(content, lirik);
+        if (jenis_lirik != PesanLirik::kBukan) {
+            DisplayLockGuard lock(this);
+            bool bicara = Application::GetInstance().GetDeviceState() == kDeviceStateSpeaking;
+            if (jenis_lirik == PesanLirik::kBaris && bicara && musik_ada_) {
+                lirik_info_ = std::move(lirik);
+                lirik_baru_ = true;
+                lirik_ada_ = true;
+            } else {
+                lirik_baru_ = false;
+                lirik_ada_ = false;  // lagu tanpa lirik, atau baris telat datang setelah musik disela
+            }
+            perlu_refresh_ = true;
+            return;
         }
         if (content != nullptr && content[0] != '\0') {
             DisplayLockGuard lock(this);
@@ -509,9 +531,22 @@ bool DexterDisplay::GantiModeMusik() {
     if (!musik_ada_) {
         return false;
     }
-    musik_senyum_ = !musik_senyum_;
+    switch (mode_musik_) {
+        case ModeMusik::kPlaylist:
+            mode_musik_ = ModeMusik::kSenyum;
+            break;
+        case ModeMusik::kSenyum:
+            mode_musik_ = ModeMusik::kLirik;
+            break;
+        default:
+            mode_musik_ = ModeMusik::kPlaylist;
+            break;
+    }
     perlu_refresh_ = true;
-    ESP_LOGI(TAG, "Tampilan musik: %s", musik_senyum_ ? "senyum" : "playlist");
+    ESP_LOGI(TAG, "Tampilan musik: %s",
+             mode_musik_ == ModeMusik::kSenyum ? "senyum"
+             : mode_musik_ == ModeMusik::kPlaylist ? "playlist"
+             : (lirik_ada_ ? "lirik" : "lirik (lagu ini tanpa lirik: tampil playlist)"));
     return true;
 }
 
@@ -528,7 +563,7 @@ void DexterDisplay::UpdateStatusBar(bool update_all) {
     bool wifi_off =
         network_icon_ != nullptr && strcmp(network_icon_, MATERIAL_SYMBOLS_WIFI_OFF) == 0;
     wifi_off_flag_ = wifi_off;
-    Show(wifi_off_, wifi_off && face_ != Face::kTeknis && face_ != Face::kMusik);
+    Show(wifi_off_, wifi_off && face_ != Face::kTeknis && face_ != Face::kMusik && face_ != Face::kLirik);
     perlu_refresh_ = true;  // juga mengakhiri notifikasi yang sudah lewat waktunya
 }
 
@@ -537,7 +572,7 @@ void DexterDisplay::UpdateStatusBar(bool update_all) {
 // ---------------------------------------------------------------------------
 
 bool DexterDisplay::Senyum() const {
-    return mood_ == Mood::kSenyum || (musik_ada_ && musik_senyum_);
+    return mood_ == Mood::kSenyum || (musik_ada_ && mode_musik_ == ModeMusik::kSenyum);
 }
 
 DexterDisplay::Mood DexterDisplay::MoodFrom(const char* emotion) {
@@ -573,12 +608,20 @@ void DexterDisplay::Refresh() {
         }
         if (state != kDeviceStateSpeaking) {
             musik_ada_ = false;  // musik disela wake word / tombol, atau sambungan putus
+            lirik_ada_ = false;
+            lirik_baru_ = false;
         }
         last_state_ = state;
     }
     if (musik_baru_) {
         musik_baru_ = false;
         musik_.Pasang(musik_info_, musik_tick_);
+    }
+    if (lirik_baru_) {
+        lirik_baru_ = false;
+        lirik_.Pasang(lirik_info_, lv_tick_get());
+    } else if (!lirik_ada_) {
+        lirik_.Kosongkan();  // lagu berikutnya mulai tanpa animasi dari baris lama
     }
 
     Face face = Face::kTeknis;
@@ -593,7 +636,13 @@ void DexterDisplay::Refresh() {
                 face = (mood_ == Mood::kMikir) ? Face::kMikir : Face::kDengerin;
                 break;
             case kDeviceStateSpeaking:
-                face = (musik_ada_ && !musik_senyum_) ? Face::kMusik : Face::kNgomong;
+                if (!musik_ada_ || mode_musik_ == ModeMusik::kSenyum) {
+                    face = Face::kNgomong;
+                } else if (mode_musik_ == ModeMusik::kLirik && lirik_ada_) {
+                    face = Face::kLirik;
+                } else {
+                    face = Face::kMusik;  // playlist, atau mode lirik tapi lagu ini tanpa lirik
+                }
                 break;
             case kDeviceStateNotifying:
                 face = Face::kNgomong;
@@ -636,8 +685,9 @@ void DexterDisplay::ApplyVisibility() {
     Show(root_, true);  // UI bawaan selalu tertutup (layar teknis menggantikannya)
     Show(idle_grp_, face_ == Face::kDiam);
     Show(tek_label_, tek);
-    Show(wifi_off_, wifi_off_flag_ && !tek && face_ != Face::kMusik);
+    Show(wifi_off_, wifi_off_flag_ && !tek && face_ != Face::kMusik && face_ != Face::kLirik);
     musik_.Tampil(face_ == Face::kMusik);
+    lirik_.Tampil(face_ == Face::kLirik);
     bool smile = face_ == Face::kNgomong && Senyum();
     bool eyes = tek || face_ == Face::kDengerin || face_ == Face::kMikir ||
                 (face_ == Face::kNgomong && !smile);
@@ -862,6 +912,9 @@ void DexterDisplay::OnFrame() {
         }
         case Face::kMusik:
             musik_.Frame(now);  // posisi berjalan, bulatan, angka (judul bergulir sendiri lewat animasi LVGL)
+            break;
+        case Face::kLirik:
+            lirik_.Frame(now);  // animasi naik saat ganti baris
             break;
         default:
             break;  // diam: cuma animasi jam di atas

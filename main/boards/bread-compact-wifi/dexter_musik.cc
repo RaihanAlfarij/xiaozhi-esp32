@@ -238,3 +238,203 @@ void LayarMusik::Tampil(bool tampil) {
         lv_obj_add_flag(grp_, LV_OBJ_FLAG_HIDDEN);
     }
 }
+
+// ---------------------------------------------------------------------------
+// Mode lirik (22 Des 2026)
+// ---------------------------------------------------------------------------
+
+namespace {
+
+constexpr int kLirikAtasH = 38;       // area baris sekarang: y 0-37 (maks 2 baris, ditengahkan)
+constexpr int kLirikGarisY = 40;      // garis pemisah 1 px
+constexpr int kLirikGarisX = 32;
+constexpr int kLirikGarisW = 64;
+constexpr int kLirikBerikutY = 45;    // baris berikut (1 baris, diakhiri "..." kalau kepanjangan), y 45-60
+constexpr int kLirikGeser = 14;       // ganti baris: isi mulai 14 px lebih bawah lalu naik ke tempatnya
+constexpr uint32_t kLirikAnimMs = 250;
+
+bool AngkaBertanda(const std::string& s, int& hasil) {
+    if (s.empty() || s.size() > 7) {
+        return false;
+    }
+    size_t i = 0;
+    bool minus = false;
+    if (s[0] == '-') {
+        minus = true;
+        i = 1;
+        if (s.size() == 1) {
+            return false;
+        }
+    }
+    int v = 0;
+    for (; i < s.size(); i++) {
+        if (s[i] < '0' || s[i] > '9') {
+            return false;
+        }
+        v = v * 10 + (s[i] - '0');
+    }
+    hasil = minus ? -v : v;
+    return true;
+}
+
+int TinggiBaris(lv_obj_t* label) {
+    const lv_font_t* font = lv_obj_get_style_text_font(label, LV_PART_MAIN);  // font saat ini (bisa diganti aset)
+    int lh = font != nullptr ? lv_font_get_line_height(font) : 16;
+    return lh > 0 ? lh : 16;
+}
+
+int HitungBaris(lv_obj_t* label, const std::string& teks, int lebar) {
+    const lv_font_t* font = lv_obj_get_style_text_font(label, LV_PART_MAIN);
+    if (font == nullptr || teks.empty()) {
+        return 1;
+    }
+    lv_point_t ukuran;
+    lv_text_get_size(&ukuran, teks.c_str(), font, 0, 0, lebar, LV_TEXT_FLAG_NONE);
+    int lh = TinggiBaris(label);
+    int n = (ukuran.y + lh / 2) / lh;
+    return n < 1 ? 1 : n;
+}
+
+}  // namespace
+
+PesanLirik UraiPesanLirik(const char* teks, InfoLirik& lirik) {
+    static const char kAwal[] = "#LIRIK";
+    if (teks == nullptr || strncmp(teks, kAwal, sizeof(kAwal) - 1) != 0) {
+        return PesanLirik::kBukan;
+    }
+    std::vector<std::string> baris;
+    std::string sekarang;
+    for (const char* c = teks + sizeof(kAwal) - 1; *c != '\0'; c++) {
+        if (*c == '\n') {
+            baris.push_back(sekarang);
+            sekarang.clear();
+        } else if (*c != '\r') {
+            sekarang += *c;
+        }
+    }
+    baris.push_back(sekarang);
+    if (!baris[0].empty()) {
+        return PesanLirik::kBukan;  // mis. "#LIRIKAN": subtitle biasa
+    }
+    if (baris.size() >= 2 && baris[1] == "-") {
+        return PesanLirik::kKosong;
+    }
+    InfoLirik baru;
+    if (baris.size() < 3 || !AngkaBertanda(baris[1], baru.indeks) || baru.indeks < -1) {
+        return PesanLirik::kBukan;  // rusak: diabaikan
+    }
+    baru.sekarang = baris[2];
+    if (baris.size() >= 4) {
+        baru.berikut = baris[3];
+    }
+    lirik = baru;
+    return PesanLirik::kBaris;
+}
+
+void LayarLirik::Bangun(lv_obj_t* parent, lv_color_t nyala, lv_color_t mati) {
+    if (grp_ != nullptr) {
+        return;
+    }
+    grp_ = Kotak(parent, 0, 0, kW, 64, 0, mati, LV_OPA_COVER);
+    isi_ = Kotak(grp_, 0, 0, kW, 64, 0, mati, LV_OPA_TRANSP);
+
+    sekarang_ = Label(isi_, kTeksX, 0, nyala, nullptr);
+    lv_obj_set_width(sekarang_, kTeksW);
+    lv_obj_set_style_text_align(sekarang_, LV_TEXT_ALIGN_CENTER, 0);
+    lv_label_set_long_mode(sekarang_, LV_LABEL_LONG_DOT);  // > 2 baris: baris kedua diakhiri "..."
+
+    garis_ = Kotak(isi_, kLirikGarisX, kLirikGarisY, kLirikGarisW, 1, 0, nyala, LV_OPA_COVER);
+
+    berikut_ = Label(isi_, kTeksX, kLirikBerikutY, nyala, nullptr);
+    lv_obj_set_size(berikut_, kTeksW, kBarisTeksH);
+    lv_obj_set_style_text_align(berikut_, LV_TEXT_ALIGN_CENTER, 0);
+    lv_label_set_long_mode(berikut_, LV_LABEL_LONG_DOT);
+
+    SusunSekarang();
+    lv_obj_add_flag(grp_, LV_OBJ_FLAG_HIDDEN);
+}
+
+void LayarLirik::SusunSekarang() {
+    int lh = TinggiBaris(sekarang_);
+    baris_sekarang_ = HitungBaris(sekarang_, sekarang_tampil_, kTeksW) >= 2 ? 2 : 1;
+    int h = baris_sekarang_ * lh;
+    int area = berikut_tampil_.empty() ? 64 : kLirikAtasH;  // baris terakhir: ditengahkan di layar penuh
+    int y = (area - h) / 2;
+    sekarang_y_ = y < 0 ? 0 : y;
+    lv_obj_set_size(sekarang_, kTeksW, h);
+    lv_obj_set_pos(sekarang_, kTeksX, sekarang_y_);
+    lv_obj_set_height(berikut_, lh);
+}
+
+void LayarLirik::Pasang(const InfoLirik& lirik, uint32_t now) {
+    if (grp_ == nullptr) {
+        return;
+    }
+    if (lirik.indeks == indeks_ && lirik.sekarang == sekarang_tampil_ && lirik.berikut == berikut_tampil_) {
+        return;
+    }
+    bool maju = indeks_ != -2 && lirik.indeks > indeks_;  // mundur (lagu diulang / digeser) = langsung, tanpa animasi
+    indeks_ = lirik.indeks;
+    if (lirik.sekarang != sekarang_tampil_) {
+        sekarang_tampil_ = lirik.sekarang;
+        lv_label_set_text(sekarang_, sekarang_tampil_.c_str());
+    }
+    if (lirik.berikut != berikut_tampil_) {
+        berikut_tampil_ = lirik.berikut;
+        lv_label_set_text(berikut_, berikut_tampil_.c_str());
+    }
+    SusunSekarang();
+    lv_obj_remove_flag(garis_, LV_OBJ_FLAG_HIDDEN);
+    if (berikut_tampil_.empty()) {
+        lv_obj_add_flag(garis_, LV_OBJ_FLAG_HIDDEN);  // baris terakhir: tanpa garis
+    }
+    if (maju) {
+        anim_ = true;
+        anim_mulai_ = now;
+        geser_ = kLirikGeser;
+    } else {
+        anim_ = false;
+        geser_ = 0;
+    }
+    lv_obj_set_y(isi_, geser_);
+}
+
+void LayarLirik::Frame(uint32_t now) {
+    if (grp_ == nullptr || !anim_) {
+        return;
+    }
+    uint32_t t = now - anim_mulai_;
+    int geser = 0;
+    if (t < kLirikAnimMs) {
+        // ease-out: cepat di awal, melambat saat sampai
+        float sisa = 1.0f - static_cast<float>(t) / static_cast<float>(kLirikAnimMs);
+        geser = static_cast<int>(kLirikGeser * sisa * sisa + 0.5f);
+    } else {
+        anim_ = false;
+    }
+    if (geser != geser_) {
+        geser_ = geser;
+        lv_obj_set_y(isi_, geser_);
+    }
+}
+
+void LayarLirik::Kosongkan() {
+    indeks_ = -2;
+    if (anim_ && isi_ != nullptr) {
+        anim_ = false;
+        geser_ = 0;
+        lv_obj_set_y(isi_, 0);
+    }
+}
+
+void LayarLirik::Tampil(bool tampil) {
+    if (grp_ == nullptr) {
+        return;
+    }
+    bool sembunyi = lv_obj_has_flag(grp_, LV_OBJ_FLAG_HIDDEN);
+    if (tampil && sembunyi) {
+        lv_obj_remove_flag(grp_, LV_OBJ_FLAG_HIDDEN);
+    } else if (!tampil && !sembunyi) {
+        lv_obj_add_flag(grp_, LV_OBJ_FLAG_HIDDEN);
+    }
+}

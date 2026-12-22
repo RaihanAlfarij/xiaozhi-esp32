@@ -41,14 +41,16 @@ public:
     // sumber lain (mis. tool MCP lewat suara) terdeteksi sendiri tiap frame.
     void ShowVolume(int volume);
 
-    // [Raihan] 15 Des malam: tahan BOOT saat musik = ganti tampilan musik (playlist <-> senyum). Diingat sampai
-    // speaker dimatikan. Di luar musik tidak melakukan apa-apa (hasil false).
+    // [Raihan] 15 Des malam: tahan BOOT saat musik = ganti tampilan musik. 22 Des: muter playlist -> senyum -> lirik.
+    // Diingat sampai speaker dimatikan. Di luar musik tidak melakukan apa-apa (hasil false).
     bool GantiModeMusik();
 
 private:
     // kTeknis = layar teknis Dexter (boot, setel WiFi, aktivasi, update, peringatan, notifikasi)
     // kMusik = layar musik (15 Des malam): judul, penyanyi, garis waktu, ikon, posisi/durasi (dexter_musik.h)
-    enum class Face { kTeknis, kDiam, kDengerin, kMikir, kNgomong, kMusik };
+    // kLirik = mode lirik (22 Des): baris sekarang + baris berikut (dexter_musik.h, LayarLirik)
+    enum class Face { kTeknis, kDiam, kDengerin, kMikir, kNgomong, kMusik, kLirik };
+    enum class ModeMusik { kPlaylist, kSenyum, kLirik };
     enum class Mood { kNetral, kMikir, kSenyum };
 
     // Posisi & ukuran terakhir yang dipasang ke objek, supaya LVGL tidak digambar ulang
@@ -160,5 +162,10 @@ private:
     uint32_t musik_tick_ = 0;    // lv_tick saat info diterima (posisi dihitung maju dari sini)
     bool musik_baru_ = false;    // info baru belum dipasang ke layar
     bool musik_ada_ = false;     // musik sedang jalan (ada info, perangkat "bicara")
-    bool musik_senyum_ = false;  // mode senyum (tahan BOOT); false = mode playlist (bawaan)
+    ModeMusik mode_musik_ = ModeMusik::kPlaylist;  // tahan BOOT: playlist -> senyum -> lirik (bawaan playlist)
+    // Mode lirik (22 Des). Baris datang dari task utama (SetChatMessage "#LIRIK..."), dipasang di task LVGL.
+    LayarLirik lirik_;
+    InfoLirik lirik_info_;
+    bool lirik_baru_ = false;    // baris baru belum dipasang ke layar
+    bool lirik_ada_ = false;     // lagu ini punya lirik dan barisnya sudah datang (false = tampil layar playlist)
 };
