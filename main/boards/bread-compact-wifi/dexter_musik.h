@@ -57,6 +57,7 @@ public:
     void Pasang(const InfoMusik& info, uint32_t now);  // info baru dari relay, now = lv_tick_get() saat diterima
     void Frame(uint32_t now);                          // tiap frame: posisi berjalan, bulatan, angka
     void Tampil(bool tampil);
+    void SisihkanKanan(int px);                        // tempat ikon baterai di kanan judul (0 = tidak ada)
     bool Siap() const { return grp_ != nullptr; }
 
     // Untuk uji: posisi (ms) & x bulatan yang sedang ditampilkan
@@ -64,6 +65,8 @@ public:
     int BulatanX() const { return bulat_x_; }
 
 private:
+    void SusunJudul();
+
     lv_obj_t* grp_ = nullptr;
     lv_obj_t* judul_ = nullptr;
     lv_obj_t* penyanyi_ = nullptr;
@@ -81,6 +84,7 @@ private:
     std::string durasi_tampil_;
     int main_tampil_ = -1;
     int bulat_x_ = -1;
+    int sisih_ = 0;
 };
 
 class LayarLirik {
@@ -92,6 +96,7 @@ public:
     void Kosongkan();                                   // lagu ganti / tanpa lirik: baris pertama berikutnya tanpa animasi
     void Tampil(bool tampil);
     bool Siap() const { return grp_ != nullptr; }
+    bool BarisTerakhir() const { return berikut_tampil_.empty(); }  // teksnya di tengah layar penuh, tanpa garis
 
     // Untuk uji
     int GeserY() const { return geser_; }

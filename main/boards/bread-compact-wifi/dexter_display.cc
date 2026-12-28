@@ -16,6 +16,9 @@
 //     Tahan BOOT = ganti ke mode senyum (muka senyum mantul) dan balik lagi. Lihat dexter_musik.h.
 //   mode lirik (22 Des): baris lirik dari relay ("#LIRIK"): baris sekarang + baris berikut, naik tiap ganti baris.
 //     Tahan BOOT muter playlist -> senyum -> lirik. Lagu tanpa lirik = tampil layar playlist.
+//   baterai (28 Des): ikon kecil di muka diam, layar playlist & layar lirik (ngobrol = hilang). Popup persen + tegangan
+//     turun dari atas: sentuh POWER, tahan BOOT waktu diam, charger dicolok/dicabut, tinggal 20% / 10%.
+//     Pamit = "Dadah..." + mata merem sebelum mati.
 
 #include "dexter_display.h"
 
@@ -33,6 +36,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdio>
 #include <cstring>
 #include <ctime>
 
@@ -41,6 +45,7 @@
 extern "C" {
 LV_FONT_DECLARE(font_jam_dexter);
 LV_FONT_DECLARE(font_ikon_dexter);
+LV_FONT_DECLARE(font_daya_dexter);
 }
 
 namespace {
@@ -98,6 +103,28 @@ constexpr int kVolBarH = 44;        // tinggi isi bar penuh
 constexpr uint32_t kVolTampilMs = 1500;
 constexpr const char* kIkonSpeaker = "\xEE\x80\x80";  // U+E000 di font_ikon_dexter
 constexpr const char* kIkonBisu = "\xEE\x80\x81";     // U+E001
+
+// Popup baterai (28 Des): tirai selebar layar yang turun dari atas, pas menutup jam. Angkanya pakai font jam.
+constexpr int kBatH = 39;           // 37 baris isi + garis bawah + 1 baris jeda
+constexpr int kBatYHidden = -kBatH;
+constexpr int kBatIsiX = 2;         // letak isi baterai di dalam gambarnya
+constexpr int kBatIsiW = 26;        // lebar isi baterai saat 100%
+constexpr int kBatIsiH = 10;
+constexpr int kBatGambarW = 32;     // gambar baterai termasuk kutub
+constexpr int kBatPersenW = 11;     // tanda % (font teks)
+// Ikon baterai kecil: petir (lagi dicas) di kiri, gambar baterai 14x7 di kanan
+constexpr int kBatMenipis = 20;     // mulai kedip
+constexpr int kBatIkonW = 21;       // petir 6 px + jeda 1 + baterai 14
+constexpr int kBatIkonH = 9;
+constexpr int kBatIkonX = 104;      // berakhir di x 124, sama di semua muka
+constexpr int kBatIkonYDiam = 1;    // ikut geser anti burn-in
+constexpr int kBatIkonYMusik = 4;   // sebaris judul lagu
+constexpr int kBatIkonYLirik = 36;  // sebaris garis pemisah lirik
+constexpr int kBatIkonYAkhir = 54;  // baris lirik terakhir: teksnya pindah ke tengah layar
+constexpr int kBatIkonIsiW = 9;
+constexpr int kBatIkonIsiH = 3;
+constexpr uint32_t kBatKedipMs = 500;
+constexpr const char* kIkonPetir = "\xEE\x80\xA0";  // U+E020 di font_daya_dexter
 
 // Layar teknis: mata sama dengan muka (lebar 26, x 45/83) tapi lebih tinggi letaknya, teks satu baris di bawah
 constexpr int kTekEyeCy = 23;       // mata maks 30 px: y 8-38
@@ -180,6 +207,27 @@ lv_obj_t* MakeBox(lv_obj_t* parent, int x, int y, int w, int h, int radius, lv_c
     return obj;
 }
 
+// Gambar baterai: garis luar 1 px + kutub di kanan. Hasilnya kotak isi, lebarnya diatur belakangan sesuai persen.
+lv_obj_t* MakeBaterai(lv_obj_t* parent, int x, int y, int isi_w, int isi_h, int radius) {
+    int w = isi_w + 4;
+    int h = isi_h + 4;
+    MakeBox(parent, x, y, w, h, radius, Lit(), LV_OPA_COVER);
+    MakeBox(parent, x + 1, y + 1, w - 2, h - 2, radius > 0 ? radius - 1 : 0, Dark(), LV_OPA_COVER);
+    int kutub_h = isi_h > 6 ? isi_h / 2 : 3;
+    MakeBox(parent, x + w, y + (h - kutub_h) / 2, isi_h > 6 ? 2 : 1, kutub_h, 0, Lit(), LV_OPA_COVER);
+    return MakeBox(parent, x + 2, y + 2, isi_w, isi_h, 0, Lit(), LV_OPA_COVER);
+}
+
+lv_obj_t* MakeLabelDaya(lv_obj_t* parent, int x, int y, const char* teks) {
+    lv_obj_t* label = lv_label_create(parent);
+    lv_obj_remove_style_all(label);
+    lv_obj_set_style_text_font(label, &font_daya_dexter, 0);
+    lv_obj_set_style_text_color(label, Lit(), 0);
+    lv_obj_set_pos(label, x, y);
+    lv_label_set_text(label, teks);
+    return label;
+}
+
 lv_obj_t* MakeDigit(lv_obj_t* cell, int y) {
     lv_obj_t* label = lv_label_create(cell);
     lv_obj_remove_style_all(label);
@@ -232,6 +280,7 @@ void DexterDisplay::SetupUI() {
         return;
     }
     BuildFace();
+    BuildBaterai();
     BuildVolume();  // dibuat setelah lapisan muka supaya tampil di atasnya (juga di atas UI bawaan)
     frame_timer_ = lv_timer_create(FrameCb, kFrameMs, this);
     Refresh();
@@ -318,6 +367,14 @@ void DexterDisplay::BuildFace() {
     // Layar musik: dibuat paling akhir supaya menutup anak root_ lainnya. Teksnya juga mewarisi font layar.
     musik_.Bangun(root_, Lit(), Dark());
     lirik_.Bangun(root_, Lit(), Dark());  // [Raihan] 22 Des: mode lirik
+
+    // Ikon baterai kecil: di atas semua muka. Latarnya gelap, jadi lirik yang lagi naik tidak nembus.
+    bat_ikon_ = MakeBox(root_, kBatIkonX, kBatIkonYDiam, kBatIkonW, kBatIkonH, 0, Dark(), LV_OPA_COVER);
+    bat_ikon_petir_ = MakeLabelDaya(bat_ikon_, 0, 0, kIkonPetir);
+    bat_ikon_isi_ = MakeBaterai(bat_ikon_, 7, 1, kBatIkonIsiW, kBatIkonIsiH, 1);
+    bat_ikon_box_.x = kBatIkonX;
+    bat_ikon_box_.y = kBatIkonYDiam;
+    Show(bat_ikon_, false);
 }
 
 void DexterDisplay::BuildVolume() {
@@ -341,6 +398,134 @@ void DexterDisplay::BuildVolume() {
     Show(vol_grp_, false);
 }
 
+void DexterDisplay::BuildBaterai() {
+    bat_grp_ = MakeBox(lv_screen_active(), 0, kBatYHidden, kW, kBatH, 0, Dark(), LV_OPA_COVER);
+    MakeBox(bat_grp_, 0, kBatH - 2, kW, 1, 0, Lit(), LV_OPA_COVER);  // garis bawah tirai
+
+    // Kiri: gambar baterai, di bawahnya tegangan + petir (lagi dicas)
+    bat_kiri_ = MakeBox(bat_grp_, 0, 0, kBatGambarW + 6, kBatH - 2, 0, Dark(), LV_OPA_TRANSP);
+    bat_isi_ = MakeBaterai(bat_kiri_, 0, 7, kBatIsiW, kBatIsiH, 2);
+    bat_volt_ = MakeLabelDaya(bat_kiri_, 0, 23, "");
+    bat_petir_ = MakeLabelDaya(bat_kiri_, 28, 23, kIkonPetir);
+
+    // Kanan: angka besar + tanda % (font % TIDAK diset, diwarisi dari layar; alasannya di komentar tek_label_)
+    bat_angka_ = lv_label_create(bat_grp_);
+    lv_obj_remove_style_all(bat_angka_);
+    lv_obj_set_style_text_font(bat_angka_, &font_jam_dexter, 0);
+    lv_obj_set_style_text_color(bat_angka_, Lit(), 0);
+    lv_label_set_text(bat_angka_, "");
+    bat_tanda_ = lv_label_create(bat_grp_);
+    lv_obj_remove_style_all(bat_tanda_);
+    lv_obj_set_style_text_color(bat_tanda_, Lit(), 0);
+    lv_label_set_text(bat_tanda_, "%");
+
+    bat_y_ = kBatYHidden;
+    bat_grp_box_.x = 0;
+    bat_grp_box_.y = kBatYHidden;
+    Show(bat_grp_, false);
+}
+
+// ---------------------------------------------------------------------------
+// Baterai & pamit (28 Des)
+// ---------------------------------------------------------------------------
+
+void DexterDisplay::SetBaterai(int persen, int milivolt, bool dicas) {
+    bat_persen_ = persen;
+    bat_mv_ = milivolt;
+    bat_dicas_ = dicas;
+}
+
+void DexterDisplay::ShowBaterai(int lama_ms) {
+    DisplayLockGuard lock(this);
+    if (!pamit_) {
+        bat_tampil_ = true;
+        bat_until_ = lv_tick_get() + static_cast<uint32_t>(lama_ms);
+    }
+}
+
+void DexterDisplay::Pamit(const char* teks) {
+    DisplayLockGuard lock(this);
+    pamit_ = true;
+    pamit_teks_ = teks;
+    vol_tampil_ = false;  // popup minggir
+    bat_tampil_ = false;
+    perlu_refresh_ = true;
+}
+
+void DexterDisplay::AnimasiBaterai(uint32_t now) {
+    if (bat_grp_ == nullptr) {
+        return;
+    }
+    int persen = bat_persen_;
+    bool dicas = bat_dicas_;
+
+    // Ikon kecil (menipis = kedip). Waktu ngobrol tidak tampil.
+    int x = kBatIkonX;
+    int y = kBatIkonYMusik;
+    bool ikon = persen > 0;
+    if (face_ == Face::kDiam) {
+        x += idle_box_.x;
+        y = kBatIkonYDiam + idle_box_.y;
+    } else if (face_ == Face::kLirik) {
+        y = lirik_.BarisTerakhir() ? kBatIkonYAkhir : kBatIkonYLirik;
+    } else if (face_ != Face::kMusik) {
+        ikon = false;
+    }
+    bool menipis = !dicas && persen <= kBatMenipis;
+    Show(bat_ikon_, ikon && (!menipis || (now / kBatKedipMs) % 2 == 0));
+    if (ikon) {
+        SetPos(bat_ikon_, bat_ikon_box_, x, y);
+        Show(bat_ikon_petir_, dicas);
+        int w = std::max(1, (persen * kBatIkonIsiW + 50) / 100);
+        SetBox(bat_ikon_isi_, bat_ikon_isi_box_, 9 + w / 2, 3 + kBatIkonIsiH / 2, w, kBatIkonIsiH, 0);
+    }
+    musik_.SisihkanKanan(persen <= 0 ? 0 : dicas ? kBatIkonW + 3 : kBatIkonW - 7 + 3);  // 3 px jeda ke judul
+
+    // Popup: turun / naik +-300 ms, sama halusnya dengan popup volume
+    if (persen <= 0 || static_cast<int32_t>(now - bat_until_) >= 0) {
+        bat_tampil_ = false;
+    }
+    int ty = bat_tampil_ ? 0 : kBatYHidden;
+    if (bat_y_ != ty) {
+        int d = (ty - bat_y_) * 45 / 100;
+        if (d == 0) {
+            d = ty > bat_y_ ? 1 : -1;
+        }
+        bat_y_ += d;
+    }
+    bool kelihatan = bat_y_ > kBatYHidden;
+    Show(bat_grp_, kelihatan);
+    if (!kelihatan) {
+        return;
+    }
+    SetPos(bat_grp_, bat_grp_box_, 0, bat_y_);
+    if (persen <= 0) {
+        return;  // sensornya hilang waktu popup masih naik: biarkan angka terakhir
+    }
+    int w = std::max(1, (persen * kBatIsiW + 50) / 100);
+    SetBox(bat_isi_, bat_isi_box_, kBatIsiX + w / 2, 9 + kBatIsiH / 2, w, kBatIsiH, 0);
+    Show(bat_petir_, dicas);
+
+    char teks[16];
+    snprintf(teks, sizeof(teks), "%d", persen);
+    if (bat_angka_teks_ != teks) {
+        bat_angka_teks_ = teks;
+        lv_label_set_text(bat_angka_, teks);
+        // Ditengahkan: gambar baterai, jeda 10, angka (20 px + jeda 1), jeda 1, tanda %
+        int angka_w = static_cast<int>(bat_angka_teks_.size()) * (kDigitW + 1);
+        int x = (kW - (kBatGambarW + 10 + angka_w + 1 + kBatPersenW)) / 2;
+        lv_obj_set_x(bat_kiri_, x);
+        lv_obj_set_pos(bat_angka_, x + kBatGambarW + 10, 7);
+        lv_obj_set_pos(bat_tanda_, x + kBatGambarW + 10 + angka_w + 1, 17);
+    }
+    int seperseratus = (bat_mv_ + 5) / 10;  // 3924 mV -> 3.92V
+    snprintf(teks, sizeof(teks), "%d.%02dV", seperseratus / 100, seperseratus % 100);
+    if (bat_volt_teks_ != teks) {
+        bat_volt_teks_ = teks;
+        lv_label_set_text(bat_volt_, teks);
+    }
+}
+
 // ---------------------------------------------------------------------------
 // Popup volume
 // ---------------------------------------------------------------------------
@@ -356,6 +541,7 @@ void DexterDisplay::ShowVolume(int volume) {
 
 void DexterDisplay::TampilkanVolume(int volume, uint32_t now) {
     vol_target_ = std::max(0, std::min(100, volume));
+    vol_tampil_ = true;
     vol_until_ = now + kVolTampilMs;
 }
 
@@ -377,8 +563,10 @@ void DexterDisplay::AnimasiVolume(uint32_t now) {
         return;
     }
 
-    bool tampil = static_cast<int32_t>(vol_until_ - now) > 0;
-    int tx = tampil ? kVolX : kVolXHidden;
+    if (static_cast<int32_t>(now - vol_until_) >= 0) {
+        vol_tampil_ = false;  // dicatat, bukan dihitung ulang: tick muter setelah ±25 hari nyala
+    }
+    int tx = vol_tampil_ ? kVolX : kVolXHidden;
     if (vol_x_ != tx) {
         int d = (tx - vol_x_) * 45 / 100;  // geser masuk/keluar ±300 ms (6 frame)
         if (d == 0) {
@@ -626,7 +814,7 @@ void DexterDisplay::Refresh() {
 
     Face face = Face::kTeknis;
     bool notif = NotifAktif(state);
-    if (!alert_active_ && !notif) {
+    if (!pamit_ && !alert_active_ && !notif) {
         switch (state) {
             case kDeviceStateIdle:
                 face = Face::kDiam;
@@ -665,7 +853,8 @@ void DexterDisplay::Refresh() {
 void DexterDisplay::ApplyFace(Face face) {
     if (face == Face::kTeknis && face_ != Face::kTeknis &&
         StateMuka(Application::GetInstance().GetDeviceState())) {
-        tek_h_ = tek_target_h_;  // muncul di tengah obrolan: tidak perlu animasi bangun
+        // muncul di tengah obrolan: tidak perlu animasi bangun (pamit: mulai melek, terus merem pelan-pelan)
+        tek_h_ = pamit_ ? kMataMelek : tek_target_h_;
     }
     face_ = face;
     uint32_t now = lv_tick_get();
@@ -836,6 +1025,7 @@ void DexterDisplay::OnFrame() {
     uint32_t now = lv_tick_get();
 
     AnimasiVolume(now);
+    AnimasiBaterai(now);
 
     // Angka jam yang sedang bergulir turun
     if (roll_mask_ != 0) {
@@ -1014,6 +1204,11 @@ void DexterDisplay::PasangHalaman(const std::vector<std::string>& halaman) {
 }
 
 void DexterDisplay::SusunLayarTeknis(DeviceState state, bool notif) {
+    if (pamit_) {
+        PasangHalaman(PecahHalaman(pamit_teks_.c_str()));
+        tek_target_h_ = 3;  // merem
+        return;
+    }
     std::vector<std::string> h;
     int mata = tek_target_h_;  // status yang tidak dikenal: mata tidak berubah
     auto tambah = [&h](const std::vector<std::string>& lain) { h.insert(h.end(), lain.begin(), lain.end()); };

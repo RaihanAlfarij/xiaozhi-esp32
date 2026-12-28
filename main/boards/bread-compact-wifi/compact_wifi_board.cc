@@ -2,6 +2,7 @@
 #include "codecs/no_audio_codec.h"
 #include "display/oled_display.h"
 #include "dexter_display.h"
+#include "dexter_daya.h"
 #include "system_reset.h"
 #include "application.h"
 #include "button.h"
@@ -39,6 +40,8 @@ private:
     Button touch_button_;
     Button volume_up_button_;
     Button volume_down_button_;
+    Button power_button_;                          // [Raihan] 28 Des
+    DayaDexter daya_;                              // [Raihan] 28 Des: tombol POWER + baterai
 
     void InitializeDisplayI2c() {
         i2c_master_bus_config_t bus_config = {
@@ -152,6 +155,9 @@ private:
 
     void InitializeButtons() {
         boot_button_.OnClick([this]() {
+            if (!daya_.BootSiap()) {
+                return;  // [Raihan] 28 Des: ini pencetan yang barusan bangunin Dexter dari tidur, bukan perintah
+            }
             auto& app = Application::GetInstance();
             if (app.GetDeviceState() == kDeviceStateStarting) {
                 EnterWifiConfigMode();
@@ -161,9 +167,13 @@ private:
         });
         // [Raihan] 15 Des malam: tahan BOOT +-1,5 dtk saat musik = ganti tampilan musik (playlist <-> senyum).
         // Klik biasa tetap mulai/akhiri obrolan (klik tidak terpicu setelah tahan lama).
+        // [Raihan] 28 Des: waktu Dexter diam, tahan BOOT = popup baterai (persen + tegangan).
         boot_button_.OnLongPress([this]() {
-            if (dexter_display_ != nullptr) {
-                dexter_display_->GantiModeMusik();
+            if (dexter_display_ != nullptr && dexter_display_->GantiModeMusik()) {
+                return;
+            }
+            if (Application::GetInstance().GetDeviceState() == kDeviceStateIdle) {
+                daya_.TampilkanBaterai();
             }
         });
         // [Raihan] 9 Des (tombol 21 Des): V+ (GPIO 40) volume naik, V- (GPIO 47) volume turun. Tekan = +-10, tahan = jalan
@@ -172,6 +182,9 @@ private:
         volume_up_button_.OnPressUp([this]() { BerhentiUbahVolume(); });
         volume_down_button_.OnPressDown([this]() { MulaiUbahVolume(-10); });
         volume_down_button_.OnPressUp([this]() { BerhentiUbahVolume(); });
+        // [Raihan] 28 Des: POWER (GPIO 39). Sentuh = popup baterai, tahan 2 dtk = mati.
+        power_button_.OnClick([this]() { daya_.SentuhPower(); });
+        power_button_.OnLongPress([this]() { daya_.TahanPower(); });
     }
 
     // 物联网初始化，逐步迁移到 MCP 协议
@@ -184,11 +197,13 @@ public:
         boot_button_(BOOT_BUTTON_GPIO),
         touch_button_(TOUCH_BUTTON_GPIO),
         volume_up_button_(VOLUME_UP_BUTTON_GPIO, VOLUME_BUTTON_ACTIVE_HIGH),
-        volume_down_button_(VOLUME_DOWN_BUTTON_GPIO, VOLUME_BUTTON_ACTIVE_HIGH) {
+        volume_down_button_(VOLUME_DOWN_BUTTON_GPIO, VOLUME_BUTTON_ACTIVE_HIGH),
+        power_button_(POWER_BUTTON_GPIO, false, 2000) {
         InitializeDisplayI2c();
         InitializeSsd1306Display();
         InitializeButtons();
         InitializeTools();
+        daya_.Mulai(dexter_display_, panel_);
     }
 
     virtual Led* GetLed() override {
@@ -209,6 +224,15 @@ public:
 
     virtual Display* GetDisplay() override {
         return display_;
+    }
+
+    // [Raihan] 28 Des: dipakai tool status perangkat, jadi Dexter bisa ditanya "batre lu tinggal berapa?"
+    virtual bool GetBatteryLevel(int& level, bool& charging, bool& discharging) override {
+        if (!daya_.BacaBaterai(level, charging)) {
+            return false;
+        }
+        discharging = !charging;
+        return true;
     }
 };
 

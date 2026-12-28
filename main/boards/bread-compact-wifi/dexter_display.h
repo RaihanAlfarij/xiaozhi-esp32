@@ -45,6 +45,12 @@ public:
     // Diingat sampai speaker dimatikan. Di luar musik tidak melakukan apa-apa (hasil false).
     bool GantiModeMusik();
 
+    // [Raihan] 28 Des: baterai & tombol POWER. Hitungannya di dexter_daya.cc, di sini cuma digambar.
+    // persen 0 = belum ada baterai yang kebaca (ikon & popup hilang). Boleh dipanggil dari task mana pun.
+    void SetBaterai(int persen, int milivolt, bool dicas);
+    void ShowBaterai(int lama_ms);     // popup baterai turun dari atas layar
+    void Pamit(const char* teks);      // teks pamit + mata merem, sebelum listrik diputus ('|' = ganti halaman)
+
 private:
     // kTeknis = layar teknis Dexter (boot, setel WiFi, aktivasi, update, peringatan, notifikasi)
     // kMusik = layar musik (15 Des malam): judul, penyanyi, garis waktu, ikon, posisi/durasi (dexter_musik.h)
@@ -65,6 +71,7 @@ private:
 
     void BuildFace();
     void BuildVolume();
+    void BuildBaterai();
     void SusunLayarTeknis(DeviceState state, bool notif);
     void PasangHalaman(const std::vector<std::string>& halaman);
     std::vector<std::string> Santai(const std::string& asli, int& mata) const;
@@ -72,6 +79,7 @@ private:
     bool NotifAktif(DeviceState state) const;
     void TampilkanVolume(int volume, uint32_t now);
     void AnimasiVolume(uint32_t now);
+    void AnimasiBaterai(uint32_t now);
     void Refresh();                   // pilih muka dari keadaan perangkat (lock dipegang)
     void ApplyFace(Face face);
     void ApplyVisibility();
@@ -154,6 +162,7 @@ private:
     int vol_fill_h_ = 0;     // tinggi isi bar sekarang (px, bergerak ke target)
     int vol_x_ = 0;          // posisi x popup sekarang
     int vol_muted_ = -1;     // ikon yang terpasang: 1 bisu, 0 speaker
+    bool vol_tampil_ = false;
     uint32_t vol_until_ = 0; // popup tampil sampai tick ini
 
     // Layar musik (15 Des malam). Info datang dari task utama (SetChatMessage "#MUSIK..."), dipasang di task LVGL.
@@ -168,4 +177,34 @@ private:
     InfoLirik lirik_info_;
     bool lirik_baru_ = false;    // baris baru belum dipasang ke layar
     bool lirik_ada_ = false;     // lagu ini punya lirik dan barisnya sudah datang (false = tampil layar playlist)
+
+    // Baterai (28 Des). Angkanya ditulis task lain (dexter_daya.cc), digambar di OnFrame.
+    std::atomic<int> bat_persen_{0};
+    std::atomic<int> bat_mv_{0};
+    std::atomic<bool> bat_dicas_{false};
+    // Ikon kecil: muka diam, layar playlist, layar lirik. Satu gambar, pindah tempat sesuai muka.
+    lv_obj_t* bat_ikon_ = nullptr;
+    lv_obj_t* bat_ikon_isi_ = nullptr;
+    lv_obj_t* bat_ikon_petir_ = nullptr;
+    Box bat_ikon_box_;
+    Box bat_ikon_isi_box_;
+    // Popup (anak layar, di atas muka)
+    lv_obj_t* bat_grp_ = nullptr;
+    lv_obj_t* bat_kiri_ = nullptr;     // gambar baterai + tegangan
+    lv_obj_t* bat_isi_ = nullptr;
+    lv_obj_t* bat_angka_ = nullptr;
+    lv_obj_t* bat_tanda_ = nullptr;    // "%"
+    lv_obj_t* bat_volt_ = nullptr;
+    lv_obj_t* bat_petir_ = nullptr;
+    Box bat_grp_box_;
+    Box bat_isi_box_;
+    std::string bat_angka_teks_;       // label diset ulang cuma kalau teksnya berubah
+    std::string bat_volt_teks_;
+    int bat_y_ = 0;
+    bool bat_tampil_ = false;
+    uint32_t bat_until_ = 0;           // popup tampil sampai tick ini
+
+    // Pamit sebelum mati (28 Des)
+    bool pamit_ = false;
+    std::string pamit_teks_;
 };

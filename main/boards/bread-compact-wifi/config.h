@@ -37,6 +37,16 @@
 // driver button. Dulu true untuk touch TTP223 (keluarannya HIGH saat disentuh).
 #define VOLUME_BUTTON_ACTIVE_HIGH false
 
+// [Raihan] 28 Des: tombol POWER + baterai (cara kerjanya di dexter_daya.h)
+#define POWER_BUTTON_GPIO       GPIO_NUM_39   // tombol POW ke GND (ditekan = LOW)
+#define POWER_HOLD_GPIO         GPIO_NUM_8    // HIGH = listrik ditahan nyala, LOW = mati
+#define BATTERY_GPIO            GPIO_NUM_9    // tegangan baterai, dibagi dua lewat 100k + 100k
+#define BATTERY_ADC_CHANNEL     ADC_CHANNEL_8 // ADC1: kanal = nomor GPIO - 1, cuma ada di GPIO 1-10
+#define USB_GPIO                GPIO_NUM_10   // 5V dari charger, dibagi 68k + 100k
+#define USB_ADC_CHANNEL         ADC_CHANNEL_9
+// Kalau angka di popup beda dari multimeter: isi (multimeter / angka popup) x 1000. Contoh 3,95 V vs 3,90 V = 1013.
+#define BATTERY_KOREKSI         1000
+
 #define DISPLAY_SDA_PIN GPIO_NUM_41
 #define DISPLAY_SCL_PIN GPIO_NUM_42
 #define DISPLAY_WIDTH   128

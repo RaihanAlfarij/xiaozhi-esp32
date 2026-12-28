@@ -178,6 +178,7 @@ void LayarMusik::Pasang(const InfoMusik& info, uint32_t now) {
     if (info_.judul != judul_tampil_) {
         judul_tampil_ = info_.judul;
         lv_label_set_text(judul_, judul_tampil_.c_str());
+        SusunJudul();
     }
     if (info_.penyanyi != penyanyi_tampil_) {
         penyanyi_tampil_ = info_.penyanyi;
@@ -194,6 +195,31 @@ void LayarMusik::Pasang(const InfoMusik& info, uint32_t now) {
         lv_label_set_text(durasi_, durasi_tampil_.c_str());
     }
     Frame(now);
+}
+
+void LayarMusik::SisihkanKanan(int px) {
+    if (px != sisih_) {
+        sisih_ = px;
+        SusunJudul();
+    }
+}
+
+void LayarMusik::SusunJudul() {
+    if (grp_ == nullptr) {
+        return;
+    }
+    // Judul yang muat tetap di tengah layar. Yang kepanjangan bergulir di sisa lebarnya, berhenti sebelum ikon.
+    int x = kTeksX;
+    int w = kTeksW - sisih_;
+    lv_point_t ukuran;
+    lv_text_get_size(&ukuran, judul_tampil_.c_str(), lv_obj_get_style_text_font(judul_, LV_PART_MAIN), 0, 0,
+                     LV_COORD_MAX, LV_TEXT_FLAG_NONE);
+    if (ukuran.x <= w - sisih_) {
+        x += sisih_;
+        w -= sisih_;
+    }
+    lv_obj_set_width(judul_, w);
+    lv_obj_set_x(judul_, x);
 }
 
 uint32_t LayarMusik::PosisiSekarang(uint32_t now) const {

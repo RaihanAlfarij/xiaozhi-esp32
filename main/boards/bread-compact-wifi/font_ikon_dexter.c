@@ -134,3 +134,61 @@ const lv_font_t font_musik_dexter = {
     .fallback = NULL,
     .user_data = NULL,
 };
+
+/* ------------------------------------------------------------------------------------------------
+ * font_daya_dexter (28 Des 2026): '.', 'V' dan ikon petir untuk popup baterai. Angkanya meminjam font_musik_dexter
+ * (lewat .fallback), jadi tinggi baris & posisinya disamakan: 9 px, huruf 7 px duduk di baris 1-7.
+ * ------------------------------------------------------------------------------------------------ */
+
+static const uint8_t daya_bitmap[] = {
+    /* U+002E '.' */ 0x80,
+    /* U+0056 'V' */ 0x8c, 0x63, 0x15, 0x28, 0x80,
+    /* U+E020 petir (lagi dicas) */ 0x11, 0x99, 0xf3, 0x31, 0x00,
+};
+
+static const lv_font_fmt_txt_glyph_dsc_t daya_glyph_dsc[] = {
+    {.bitmap_index = 0, .adv_w = 0, .box_w = 0, .box_h = 0, .ofs_x = 0, .ofs_y = 0} /* id = 0 reserved */,
+    {.bitmap_index = 0, .adv_w = 32, .box_w = 1, .box_h = 1, .ofs_x = 0, .ofs_y = 1}, /* U+002E */
+    {.bitmap_index = 1, .adv_w = 96, .box_w = 5, .box_h = 7, .ofs_x = 0, .ofs_y = 1}, /* U+0056 */
+    {.bitmap_index = 6, .adv_w = 96, .box_w = 5, .box_h = 7, .ofs_x = 0, .ofs_y = 1}, /* U+E020 */
+};
+
+static const lv_font_fmt_txt_cmap_t daya_cmaps[] = {
+    {
+        .range_start = 0x2E, .range_length = 1, .glyph_id_start = 1,
+        .unicode_list = NULL, .glyph_id_ofs_list = NULL, .list_length = 0, .type = LV_FONT_FMT_TXT_CMAP_FORMAT0_TINY
+    },
+    {
+        .range_start = 0x56, .range_length = 1, .glyph_id_start = 2,
+        .unicode_list = NULL, .glyph_id_ofs_list = NULL, .list_length = 0, .type = LV_FONT_FMT_TXT_CMAP_FORMAT0_TINY
+    },
+    {
+        .range_start = 0xE020, .range_length = 1, .glyph_id_start = 3,
+        .unicode_list = NULL, .glyph_id_ofs_list = NULL, .list_length = 0, .type = LV_FONT_FMT_TXT_CMAP_FORMAT0_TINY
+    },
+};
+
+static const lv_font_fmt_txt_dsc_t daya_font_dsc = {
+    .glyph_bitmap = daya_bitmap,
+    .glyph_dsc = daya_glyph_dsc,
+    .cmaps = daya_cmaps,
+    .kern_dsc = NULL,
+    .kern_scale = 0,
+    .cmap_num = 3,
+    .bpp = 1,
+    .kern_classes = 0,
+    .bitmap_format = 0,
+};
+
+const lv_font_t font_daya_dexter = {
+    .get_glyph_dsc = lv_font_get_glyph_dsc_fmt_txt,
+    .get_glyph_bitmap = lv_font_get_bitmap_fmt_txt,
+    .line_height = 9,
+    .base_line = 0,
+    .subpx = LV_FONT_SUBPX_NONE,
+    .underline_position = 0,
+    .underline_thickness = 0,
+    .dsc = &daya_font_dsc,
+    .fallback = &font_musik_dexter,
+    .user_data = NULL,
+};
